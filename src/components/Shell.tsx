@@ -1,0 +1,122 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { readBackup, type Goal } from '../model.ts'
+import { downloadBackup } from '../storage.ts'
+import { useGoals } from '../goals.tsx'
+import { hrefFor } from '../routes.ts'
+import { Link, useRoute } from '../router.tsx'
+import { TextButton } from './bits.tsx'
+import { ConfirmDialog } from './ConfirmDialog.tsx'
+
+export function Shell({ children }: { children: ReactNode }) {
+  const { goals, replaceGoals, saveMessage } = useGoals()
+  const { navigate } = useRoute()
+  const fileRef = useRef<HTMLInputElement>(null)
+  const [pending, setPending] = useState<Goal[] | null>(null)
+  const [importError, setImportError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!notice) return
+    const timeout = window.setTimeout(() => setNotice(null), 4200)
+    return () => window.clearTimeout(timeout)
+  }, [notice])
+
+  function finishImport(incoming: Goal[]) {
+    replaceGoals(incoming)
+    setPending(null)
+    setNotice(`Imported ${goalCount(incoming.length)}.`)
+    navigate(hrefFor({ name: 'home' }))
+  }
+
+  function onFile(file: File) {
+    file
+      .text()
+      .then((text) => {
+        try {
+          const incoming = readBackup(text)
+          if (goals.length === 0) finishImport(incoming)
+          else setPending(incoming)
+        } catch (error) {
+          setImportError(error instanceof Error ? error.message : 'That file could not be read.')
+        }
+      })
+      .catch(() => setImportError('That file could not be read.'))
+  }
+
+  return (
+    <>
+      <a className="skip" href="#content">
+        Skip to content
+      </a>
+      <div className="shell">
+        <header className="mb-14 flex items-center justify-between gap-6">
+          <Link href={hrefFor({ name: 'home' })} className="text-[15px] font-medium tracking-[-0.02em] text-white">
+            Path
+          </Link>
+          <div className="flex items-center gap-5">
+            <TextButton type="button" onClick={() => downloadBackup(goals)}>
+              Export
+            </TextButton>
+            <TextButton type="button" onClick={() => fileRef.current?.click()}>
+              Import
+            </TextButton>
+          </div>
+        </header>
+        <input
+          ref={fileRef}
+          type="file"
+          accept="application/json,.json"
+          className="sr-only"
+          aria-label="Import a backup"
+          onChange={(event) => {
+            const file = event.target.files?.[0]
+            event.target.value = ''
+            if (file) onFile(file)
+          }}
+        />
+        {notice ? (
+          <p role="status" className="mb-8 text-[14px] text-[#9a9a9a]">
+            {notice}
+          </p>
+        ) : null}
+        {saveMessage ? (
+          <p role="alert" className="mb-8 max-w-md text-[14px] leading-relaxed text-white">
+            {saveMessage}
+          </p>
+        ) : null}
+        <main id="content">{children}</main>
+      </div>
+      <ConfirmDialog
+        open={pending !== null}
+        title="Replace goals on this device"
+        description={
+          pending
+            ? `This will replace ${goalCount(goals.length)} on this device with ${goalCount(pending.length)} from the file. Export a backup first if you want to keep what’s here.`
+            : ''
+        }
+        confirmLabel="Replace"
+        onOpenChange={(open) => {
+          if (!open) setPending(null)
+        }}
+        onConfirm={() => {
+          if (pending) finishImport(pending)
+        }}
+      />
+      <ConfirmDialog
+        open={importError !== null}
+        title="Couldn’t import"
+        description={importError ?? ''}
+        confirmLabel="Close"
+        hideCancel
+        onOpenChange={(open) => {
+          if (!open) setImportError(null)
+        }}
+        onConfirm={() => setImportError(null)}
+      />
+    </>
+  )
+}
+
+function goalCount(count: number): string {
+  return `${count} ${count === 1 ? 'goal' : 'goals'}`
+}
