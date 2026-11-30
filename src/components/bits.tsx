@@ -59,13 +59,16 @@ export function Field({
 
 export function Check({
   checked,
+  tone = checked ? 'done' : 'idle',
   label,
   onToggle,
 }: {
   checked: boolean
+  tone?: 'idle' | 'active' | 'blocked' | 'done'
   label: string
   onToggle: () => void
 }) {
+  const filled = tone === 'done'
   return (
     <button
       type="button"
@@ -77,11 +80,14 @@ export function Check({
     >
       <span
         className={cn(
-          'grid size-[18px] place-items-center rounded-full border',
-          checked ? 'check-pop border-white bg-white' : 'border-white/50 bg-transparent',
+          'grid size-[18px] place-items-center rounded-full border bg-transparent',
+          filled && 'check-pop border-white bg-white',
+          tone === 'idle' && 'border-white/50',
+          tone === 'active' && 'border-[#c8b99a]',
+          tone === 'blocked' && 'border-dashed border-white/50',
         )}
       >
-        {checked ? (
+        {filled ? (
           <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
             <path
               d="M1.6 5.2 L3.9 7.4 L8.4 2.6"
@@ -92,6 +98,8 @@ export function Check({
               strokeLinejoin="round"
             />
           </svg>
+        ) : tone === 'active' ? (
+          <span className="size-1.5 rounded-full bg-[#c8b99a]" />
         ) : null}
       </span>
     </button>

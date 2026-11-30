@@ -1,20 +1,22 @@
-import { useEffect, useRef, useState } from 'react'
-import { formatTarget, LIMITS, nextStep, progressOf } from '../model.ts'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { effectiveStatus, formatTarget, LIMITS, nextStep, progressOf } from '../model.ts'
 import { useGoals } from '../goals.tsx'
 import { clearFocusStep, peekFocusStep } from '../focus.ts'
 import { hrefFor } from '../routes.ts'
 import { Link, useRoute } from '../router.tsx'
 import { Check, Field, Progress, QuietInput, TextButton } from '../components/bits.tsx'
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx'
+import { GoalGraph } from '../components/GoalGraph.tsx'
 import { LineField } from '../components/LineField.tsx'
 import { StepList } from '../components/StepList.tsx'
 
-export function GoalView({ id }: { id: string }) {
-  const { goals, updateGoal, updateStep, deleteGoal } = useGoals()
+export function GoalView({ id, graph = false }: { id: string; graph?: boolean }) {
+  const { goals, updateGoal, updateStep, deleteGoal, addStep } = useGoals()
   const { navigate } = useRoute()
   const goal = goals.find((item) => item.id === id)
   const addRef = useRef<HTMLInputElement>(null)
   const [confirming, setConfirming] = useState(false)
+  const [draft, setDraft] = useState('')
 
   useEffect(() => {
     document.title = goal ? `${goal.title} · Path` : 'Path'
@@ -41,7 +43,18 @@ export function GoalView({ id }: { id: string }) {
 
   const progress = progressOf(goal)
   const upcoming = nextStep(goal)
+  const upcomingStatus = upcoming ? effectiveStatus(upcoming, goal.steps) : null
+  const waiting = !upcoming && goal.steps.some((step) => step.status !== 'done')
   const target = goal.targetDate ? formatTarget(goal.targetDate) : null
+
+  function add(event: FormEvent) {
+    event.preventDefault()
+    if (!goal) return
+    const title = draft.trim()
+    if (!title) return
+    addStep(goal.id, title)
+    setDraft('')
+  }
 
   return (
     <div>
@@ -92,14 +105,15 @@ export function GoalView({ id }: { id: string }) {
         <Progress done={progress.done} total={progress.total} />
       </div>
       <section className="mt-12" aria-live="polite">
-        <h2 className="text-[13px] text-[#9a9a9a]">Next</h2>
+        <h2 className="text-[13px] text-[#9a9a9a]">{upcomingStatus === 'in-progress' ? 'Now' : 'Next'}</h2>
         {upcoming ? (
           <div className="mt-2 grid grid-cols-[2.75rem_2.75rem_minmax(0,1fr)] items-center">
             <span />
             <Check
               checked={false}
+              tone={upcomingStatus === 'in-progress' ? 'active' : 'idle'}
               label={`Mark done: ${upcoming.title}`}
-              onToggle={() => updateStep(goal.id, upcoming.id, { done: true })}
+              onToggle={() => updateStep(goal.id, upcoming.id, { status: 'done' })}
             />
             <p
               className="text-[1.65rem] leading-tight font-medium tracking-[-0.03em] text-balance break-words sm:text-[1.85rem]"
@@ -110,6 +124,11 @@ export function GoalView({ id }: { id: string }) {
           </div>
         ) : progress.total === 0 ? (
           <p className="mt-4 text-[1.25rem] text-[#9a9a9a]">Add the first step.</p>
+        ) : waiting ? (
+          <div className="mt-4">
+            <p className="text-[1.25rem] text-white">Nothing is ready.</p>
+            <p className="mt-2 text-[15px] text-[#9a9a9a]">A step is still waiting on another.</p>
+          </div>
         ) : (
           <div className="mt-4">
             <p className="text-[1.25rem] text-white">All steps are done.</p>
@@ -125,7 +144,53 @@ export function GoalView({ id }: { id: string }) {
           </div>
         )}
       </section>
-      <StepList goal={goal} addRef={addRef} />
+      <div className="mt-12 flex gap-5 text-[14px]">
+        <Link
+          href={hrefFor({ name: 'goal', id: goal.id })}
+          className={graph ? 'text-[#9a9a9a] hover:text-white' : 'text-white'}
+          aria-current={graph ? undefined : 'page'}
+        >
+          List
+        </Link>
+        <Link
+          href={hrefFor({ name: 'goal', id: goal.id, graph: true })}
+          className={graph ? 'text-white' : 'text-[#9a9a9a] hover:text-white'}
+          aria-current={graph ? 'page' : undefined}
+        >
+          Graph
+        </Link>
+      </div>
+      {graph ? (
+        <>
+          {goal.steps.length === 0 ? (
+            <p className="mt-8 text-[15px] text-[#9a9a9a]">Add a step to see it here.</p>
+          ) : (
+            <GoalGraph goal={goal} />
+          )}
+          <form onSubmit={add} className="mt-6 flex items-end gap-4">
+            <label className="sr-only" htmlFor="add-step-graph">
+              New step
+            </label>
+            <input
+              id="add-step-graph"
+              ref={addRef}
+              value={draft}
+              maxLength={LIMITS.step}
+              placeholder="Add a step"
+              autoComplete="off"
+              enterKeyHint="done"
+              onChange={(event) => setDraft(event.target.value)}
+              data-testid="add-step"
+              className="h-11 min-w-0 flex-1 border-0 border-b border-white/20 bg-transparent text-base text-white outline-none placeholder:text-[#8f8f8f] focus:border-white"
+            />
+            <TextButton type="submit" disabled={!draft.trim()} className="disabled:opacity-30">
+              Add
+            </TextButton>
+          </form>
+        </>
+      ) : (
+        <StepList goal={goal} addRef={addRef} />
+      )}
       <div className="mt-20 flex items-center gap-8">
         <TextButton
           type="button"

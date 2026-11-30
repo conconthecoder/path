@@ -16,15 +16,30 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { LIMITS, type Goal, type Step } from '../model.ts'
+import {
+  canLink,
+  effectiveStatus,
+  LIMITS,
+  nextStep,
+  unfinishedDependencies,
+  type Goal,
+  type Step,
+  type StepStatus,
+} from '../model.ts'
 import { useGoals } from '../goals.tsx'
 import { Check, GripIcon, MoreIcon, TextButton } from './bits.tsx'
 import { LineField } from './LineField.tsx'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/utils'
@@ -37,7 +52,7 @@ export function StepList({ goal, addRef }: { goal: Goal; addRef?: Ref<HTMLInputE
     useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   )
-  const currentId = goal.steps.find((step) => !step.done)?.id
+  const currentId = nextStep(goal)?.id
 
   function commitMove(from: number, to: number, focusGrip: boolean) {
     const step = goal.steps[from]
@@ -84,10 +99,9 @@ export function StepList({ goal, addRef }: { goal: Goal; addRef?: Ref<HTMLInputE
             {goal.steps.map((step, index) => (
               <StepRow
                 key={step.id}
-                goalId={goal.id}
+                goal={goal}
                 step={step}
                 index={index}
-                total={goal.steps.length}
                 current={step.id === currentId}
                 onMove={commitMove}
               />
@@ -119,22 +133,30 @@ export function StepList({ goal, addRef }: { goal: Goal; addRef?: Ref<HTMLInputE
   )
 }
 
+const STATUS_CHOICES: { id: StepStatus; label: string }[] = [
+  { id: 'not-started', label: 'Not started' },
+  { id: 'in-progress', label: 'In progress' },
+  { id: 'blocked', label: 'Blocked' },
+  { id: 'done', label: 'Done' },
+]
+
 function StepRow({
-  goalId,
+  goal,
   step,
   index,
-  total,
   current,
   onMove,
 }: {
-  goalId: string
+  goal: Goal
   step: Step
   index: number
-  total: number
   current: boolean
   onMove: (from: number, to: number, focusGrip: boolean) => void
 }) {
-  const { updateStep, deleteStep } = useGoals()
+  const { updateStep, deleteStep, linkSteps, unlinkSteps } = useGoals()
+  const shown = effectiveStatus(step, goal.steps)
+  const waiting = unfinishedDependencies(step, goal.steps)
+  const others = goal.steps.filter((item) => item.id !== step.id)
   const [confirming, setConfirming] = useState(false)
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: step.id,
@@ -152,7 +174,7 @@ function StepRow({
       ref={setNodeRef}
       style={style}
       className={cn(
-        'group grid grid-cols-[2.75rem_2.75rem_minmax(0,1fr)_2.75rem] items-center',
+        'group grid grid-cols-[2.75rem_2.75rem_minmax(0,1fr)_2.75rem] items-start',
         isDragging && 'opacity-50',
       )}
     >
@@ -177,36 +199,46 @@ function StepRow({
         <GripIcon />
       </button>
       <Check
-        checked={step.done}
-        label={step.done ? `Mark not done: ${step.title}` : `Mark done: ${step.title}`}
-        onToggle={() => updateStep(goalId, step.id, { done: !step.done })}
+        checked={shown === 'done'}
+        tone={shown === 'done' ? 'done' : shown === 'in-progress' ? 'active' : shown === 'blocked' ? 'blocked' : 'idle'}
+        label={shown === 'done' ? `Mark not done: ${step.title}` : `Mark done: ${step.title}`}
+        onToggle={() => updateStep(goal.id, step.id, { status: shown === 'done' ? 'not-started' : 'done' })}
       />
-      {confirming ? (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pr-2">
-          <span className="text-[15px] text-[#9a9a9a]">Remove this step?</span>
-          <TextButton type="button" className="h-10 text-white" onClick={() => deleteStep(goalId, step.id)}>
-            Remove
-          </TextButton>
-          <TextButton type="button" className="h-10" onClick={() => setConfirming(false)}>
-            Keep
-          </TextButton>
-        </div>
-      ) : (
-        <LineField
-          value={step.title}
-          label={`Step: ${step.title}`}
-          maxLength={LIMITS.step}
-          onCommit={(title) => updateStep(goalId, step.id, { title })}
-          className={cn(
-            'h-11 border-transparent text-[16px] focus-visible:border-white/40',
-            step.done
-              ? 'text-[#8f8f8f] line-through decoration-white/30'
-              : current
-                ? 'font-medium text-white'
-                : 'text-[#d4d4d4]',
-          )}
-        />
-      )}
+      <div className="min-w-0">
+        {confirming ? (
+          <div className="flex h-11 flex-wrap items-center gap-x-4 gap-y-1 pr-2">
+            <span className="text-[15px] text-[#9a9a9a]">Remove this step?</span>
+            <TextButton type="button" className="h-10 text-white" onClick={() => deleteStep(goal.id, step.id)}>
+              Remove
+            </TextButton>
+            <TextButton type="button" className="h-10" onClick={() => setConfirming(false)}>
+              Keep
+            </TextButton>
+          </div>
+        ) : (
+          <LineField
+            value={step.title}
+            label={`Step: ${step.title}`}
+            maxLength={LIMITS.step}
+            onCommit={(title) => updateStep(goal.id, step.id, { title })}
+            className={cn(
+              'h-11 border-transparent text-[16px] focus-visible:border-white/40',
+              shown === 'done'
+                ? 'text-[#8f8f8f] line-through decoration-white/30'
+                : current
+                  ? 'font-medium text-white'
+                  : 'text-[#d4d4d4]',
+            )}
+          />
+        )}
+        {waiting.length > 0 || (step.hours !== null && step.hours > 0) ? (
+          <p className="pb-2 text-[13px] leading-snug text-[#9a9a9a]">
+            {waiting.length > 0 ? `After ${waiting.map((item) => item.title).join(', ')}` : null}
+            {waiting.length > 0 && step.hours ? ' · ' : null}
+            {step.hours !== null && step.hours > 0 ? <span className="tabular-nums">{step.hours} h</span> : null}
+          </p>
+        ) : null}
+      </div>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button
@@ -228,10 +260,77 @@ function StepRow({
           </DropdownMenuItem>
           <DropdownMenuItem
             className="min-h-11 rounded-none px-3 text-[15px]"
-            disabled={index === total - 1}
+            disabled={index === goal.steps.length - 1}
             onSelect={() => onMove(index, index + 1, false)}
           >
             Move down
+          </DropdownMenuItem>
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger className="min-h-11 rounded-none px-3 text-[15px] focus:bg-white/10 focus:text-white data-[state=open]:bg-white/10">
+              Status
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent className="min-w-40 rounded-none bg-black p-1 shadow-none ring-white/20">
+              <DropdownMenuRadioGroup
+                value={step.status}
+                onValueChange={(value) => updateStep(goal.id, step.id, { status: value as StepStatus })}
+              >
+                {STATUS_CHOICES.map((choice) => (
+                  <DropdownMenuRadioItem
+                    key={choice.id}
+                    value={choice.id}
+                    className="min-h-11 rounded-none pr-3 pl-8 text-[15px] focus:bg-white/10 focus:text-white"
+                  >
+                    {choice.label}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger
+              disabled={others.length === 0}
+              className="min-h-11 rounded-none px-3 text-[15px] focus:bg-white/10 focus:text-white data-[state=open]:bg-white/10"
+            >
+              Depends on
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent className="max-h-72 min-w-48 rounded-none bg-black p-1 shadow-none ring-white/20">
+              {others.map((other) => {
+                const linked = step.dependsOn.includes(other.id)
+                return (
+                  <DropdownMenuCheckboxItem
+                    key={other.id}
+                    checked={linked}
+                    disabled={!linked && !canLink(goal.steps, step.id, other.id)}
+                    className="min-h-11 rounded-none pr-3 pl-8 text-[15px] focus:bg-white/10 focus:text-white"
+                    onSelect={(event) => event.preventDefault()}
+                    onCheckedChange={(next) => {
+                      if (next) linkSteps(goal.id, step.id, other.id)
+                      else unlinkSteps(goal.id, step.id, other.id)
+                    }}
+                  >
+                    {other.title}
+                  </DropdownMenuCheckboxItem>
+                )
+              })}
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+          <DropdownMenuItem
+            className="min-h-11 rounded-none px-3 text-[15px] focus:bg-white/10 focus:text-white"
+            onSelect={(event) => event.preventDefault()}
+          >
+            <label className="flex w-full items-center justify-between gap-4">
+              Hours
+              <input
+                inputMode="decimal"
+                value={step.hours ?? ''}
+                aria-label={`Hours on ${step.title}`}
+                onChange={(event) => {
+                  const raw = event.target.value.trim()
+                  updateStep(goal.id, step.id, { hours: raw === '' ? null : Number(raw) })
+                }}
+                className="w-14 bg-transparent text-right text-white tabular-nums outline-none"
+              />
+            </label>
           </DropdownMenuItem>
           <DropdownMenuItem
             className="min-h-11 rounded-none px-3 text-[15px]"

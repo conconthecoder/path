@@ -1,19 +1,26 @@
 import { describe, expect, it } from 'vitest'
 import {
+  canLink,
+  countStatuses,
   createGoal,
+  effectiveStatus,
   formatTarget,
+  GRAPH,
+  layoutPositions,
   moveItem,
   nextStep,
   parseBackup,
   progressOf,
   readBackup,
   toBackup,
+  withDependency,
+  withoutDependency,
   type Goal,
   type Step,
 } from './model.ts'
 
 function step(partial: Partial<Step> & Pick<Step, 'id' | 'title'>): Step {
-  return { done: false, ...partial }
+  return { status: 'not-started', dependsOn: [], x: null, y: null, hours: null, ...partial }
 }
 
 function goal(partial: Partial<Goal> & Pick<Goal, 'id' | 'title'>): Goal {
@@ -37,7 +44,7 @@ describe('progressOf', () => {
       goal({
         id: 'g',
         title: 'Run',
-        steps: [step({ id: 'a', title: 'Shoes', done: true }), step({ id: 'b', title: 'Route' })],
+        steps: [step({ id: 'a', title: 'Shoes', status: 'done' }), step({ id: 'b', title: 'Route' })],
       }),
     )
     expect(result).toEqual({ done: 1, total: 2, ratio: 0.5 })
@@ -51,7 +58,7 @@ describe('nextStep', () => {
         id: 'g',
         title: 'Run',
         steps: [
-          step({ id: 'a', title: 'Shoes', done: true }),
+          step({ id: 'a', title: 'Shoes', status: 'done' }),
           step({ id: 'b', title: 'Route' }),
           step({ id: 'c', title: 'Race' }),
         ],
@@ -62,7 +69,7 @@ describe('nextStep', () => {
 
   it('is empty when every step is done', () => {
     expect(
-      nextStep(goal({ id: 'g', title: 'Run', steps: [step({ id: 'a', title: 'Shoes', done: true })] })),
+      nextStep(goal({ id: 'g', title: 'Run', steps: [step({ id: 'a', title: 'Shoes', status: 'done' })] })),
     ).toBeUndefined()
   })
 })
@@ -106,7 +113,7 @@ describe('parseBackup', () => {
         title: 'Finish the thesis draft',
         why: 'so the spring is calm',
         targetDate: '2027-04-18',
-        steps: [step({ id: 's1', title: 'Outline the chapters', done: true })],
+        steps: [step({ id: 's1', title: 'Outline the chapters', status: 'done' })],
       }),
     ]
     const backup = toBackup(goals, new Date('2026-11-30T12:00:00.000Z'))
@@ -116,7 +123,7 @@ describe('parseBackup', () => {
 
   it('rejects a file that is not a backup', () => {
     expect(() => parseBackup(null)).toThrow(/isn’t a Path backup/)
-    expect(() => parseBackup({ app: 'path', version: 2, goals: [] })).toThrow(/different version/)
+    expect(() => parseBackup({ app: 'path', version: 3, goals: [] })).toThrow(/different version/)
     expect(() => parseBackup({ app: 'other', version: 1, goals: [] })).toThrow(/isn’t a Path backup/)
     expect(() => readBackup('{')).toThrow(/isn’t a Path backup/)
   })
@@ -155,5 +162,84 @@ describe('parseBackup', () => {
     expect(created.targetDate).toBeNull()
     expect(created.steps).toEqual([])
     expect(created.archived).toBe(false)
+  })
+
+  it('migrates a version 1 backup that only knows done', () => {
+    const goals = parseBackup({
+      app: 'path',
+      version: 1,
+      goals: [
+        {
+          id: 'g',
+          title: 'Thesis',
+          steps: [
+            { id: 'a', title: 'Outline', done: true },
+            { id: 'b', title: 'Draft', done: false, dependsOn: ['missing', 'a', 'a'] },
+          ],
+        },
+      ],
+    })
+    expect(goals[0]?.steps[0]).toMatchObject({ status: 'done', dependsOn: [], x: null, y: null, hours: null })
+    expect(goals[0]?.steps[1]).toMatchObject({ status: 'not-started', dependsOn: ['a'] })
+    expect(toBackup(goals).version).toBe(2)
+  })
+})
+
+describe('dependencies', () => {
+  const steps = [
+    step({ id: 'a', title: 'Question' }),
+    step({ id: 'b', title: 'Outline', dependsOn: ['a'] }),
+    step({ id: 'c', title: 'Methods', status: 'in-progress', dependsOn: ['b'] }),
+    step({ id: 'd', title: 'Send', dependsOn: ['c'] }),
+  ]
+
+  it('blocks a step while any dependency is unfinished', () => {
+    expect(effectiveStatus(steps[1]!, steps)).toBe('blocked')
+    expect(effectiveStatus(steps[2]!, steps)).toBe('blocked')
+    const unblocked = steps.map((item) => (item.id === 'a' ? { ...item, status: 'done' as const } : item))
+    expect(effectiveStatus(unblocked[1]!, unblocked)).toBe('not-started')
+    const writing = unblocked.map((item) => (item.id === 'b' ? { ...item, status: 'done' as const } : item))
+    expect(effectiveStatus(writing[2]!, writing)).toBe('in-progress')
+  })
+
+  it('keeps a manual block after the dependencies are done', () => {
+    const parked = [
+      step({ id: 'a', title: 'Question', status: 'done' }),
+      step({ id: 'b', title: 'Outline', status: 'blocked', dependsOn: ['a'] }),
+    ]
+    expect(effectiveStatus(parked[1]!, parked)).toBe('blocked')
+    expect(countStatuses(goal({ id: 'g', title: 'Thesis', steps: parked })).blocked).toBe(1)
+  })
+
+  it('lets the next step skip blocked work and prefer what is in progress', () => {
+    const waiting = steps.map((item) => (item.id === 'a' ? { ...item, status: 'blocked' as const } : item))
+    expect(nextStep(goal({ id: 'g', title: 'Thesis', steps: waiting }))).toBeUndefined()
+    const started = steps.map((item) =>
+      item.id === 'a' || item.id === 'b' ? { ...item, status: 'done' as const } : item,
+    )
+    expect(nextStep(goal({ id: 'g', title: 'Thesis', steps: started }))?.id).toBe('c')
+    const mixed = [
+      step({ id: 'later', title: 'Later' }),
+      step({ id: 'now', title: 'Now', status: 'in-progress' }),
+    ]
+    expect(nextStep(goal({ id: 'g', title: 'Thesis', steps: mixed }))?.id).toBe('now')
+  })
+
+  it('refuses a dependency that would loop', () => {
+    expect(canLink(steps, 'a', 'c')).toBe(false)
+    expect(canLink(steps, 'c', 'c')).toBe(false)
+    expect(withDependency(steps, 'a', 'd')).toBe(steps)
+    expect(canLink(steps, 'c', 'a')).toBe(true)
+    const linked = withDependency(steps, 'c', 'a')
+    expect(linked.find((item) => item.id === 'c')?.dependsOn).toEqual(['b', 'a'])
+    expect(withoutDependency(linked, 'c', 'b').find((item) => item.id === 'c')?.dependsOn).toEqual(['a'])
+  })
+
+  it('lays steps out so a dependency sits before the step that waits', () => {
+    const positions = layoutPositions(steps)
+    expect(positions.get('a')?.x).toBe(GRAPH.origin)
+    expect(positions.get('b')!.x).toBeGreaterThan(positions.get('a')!.x)
+    expect(positions.get('c')!.x).toBeGreaterThan(positions.get('b')!.x)
+    expect(positions.get('a')?.y).toBe(positions.get('b')?.y)
   })
 })

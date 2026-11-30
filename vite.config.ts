@@ -44,11 +44,13 @@ export default defineConfig({
     host: '0.0.0.0',
     port: 4721,
     strictPort: true,
+    allowedHosts: ['.cursorvm.com', '.cvm.dev'],
   },
   preview: {
     host: '0.0.0.0',
     port: 4721,
     strictPort: true,
+    allowedHosts: ['.cursorvm.com', '.cvm.dev'],
   },
   test: {
     environment: 'node',

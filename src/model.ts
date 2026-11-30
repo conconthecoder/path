@@ -7,12 +7,28 @@ export const LIMITS = {
 } as const
 
 export const BACKUP_APP = 'path'
-export const BACKUP_VERSION = 1
+export const BACKUP_VERSION = 2
+const READABLE_VERSIONS = new Set([1, 2])
+
+export const STEP_STATUSES = ['not-started', 'in-progress', 'blocked', 'done'] as const
+export type StepStatus = (typeof STEP_STATUSES)[number]
+
+export const GRAPH = {
+  width: 176,
+  height: 48,
+  column: 232,
+  row: 76,
+  origin: 28,
+} as const
 
 export type Step = {
   id: string
   title: string
-  done: boolean
+  status: StepStatus
+  dependsOn: string[]
+  x: number | null
+  y: number | null
+  hours: number | null
 }
 
 export type Goal = {
@@ -43,7 +59,15 @@ export function createId(): string {
 export function createStep(title: string): Step {
   const cleaned = oneLine(title, LIMITS.step)
   if (!cleaned) throw new Error('A step needs a name.')
-  return { id: createId(), title: cleaned, done: false }
+  return {
+    id: createId(),
+    title: cleaned,
+    status: 'not-started',
+    dependsOn: [],
+    x: null,
+    y: null,
+    hours: null,
+  }
 }
 
 export function createGoal(input: {
@@ -66,12 +90,177 @@ export function createGoal(input: {
 
 export function progressOf(goal: Goal): { done: number; total: number; ratio: number } {
   const total = goal.steps.length
-  const done = goal.steps.reduce((count, step) => count + (step.done ? 1 : 0), 0)
+  const done = goal.steps.reduce((count, step) => count + (step.status === 'done' ? 1 : 0), 0)
   return { done, total, ratio: total === 0 ? 0 : done / total }
 }
 
+export function isAutoBlocked(step: Step, steps: readonly Step[]): boolean {
+  if (step.status === 'done') return false
+  return step.dependsOn.some((id) => {
+    const dependency = steps.find((item) => item.id === id)
+    return dependency !== undefined && dependency.status !== 'done'
+  })
+}
+
+export function effectiveStatus(step: Step, steps: readonly Step[]): StepStatus {
+  if (step.status === 'done') return 'done'
+  if (isAutoBlocked(step, steps)) return 'blocked'
+  if (step.status === 'in-progress' || step.status === 'blocked') return step.status
+  return 'not-started'
+}
+
+export function unfinishedDependencies(step: Step, steps: readonly Step[]): Step[] {
+  return step.dependsOn.flatMap((id) => {
+    const dependency = steps.find((item) => item.id === id)
+    return dependency && dependency.status !== 'done' ? [dependency] : []
+  })
+}
+
 export function nextStep(goal: Goal): Step | undefined {
-  return goal.steps.find((step) => !step.done)
+  let ready: Step | undefined
+  for (const step of goal.steps) {
+    const status = effectiveStatus(step, goal.steps)
+    if (status === 'in-progress') return step
+    if (!ready && status === 'not-started') ready = step
+  }
+  return ready
+}
+
+export function countStatuses(goal: Goal): Record<StepStatus, number> {
+  const counts: Record<StepStatus, number> = {
+    'not-started': 0,
+    'in-progress': 0,
+    blocked: 0,
+    done: 0,
+  }
+  for (const step of goal.steps) counts[effectiveStatus(step, goal.steps)] += 1
+  return counts
+}
+
+function reaches(steps: readonly Step[], fromId: string, targetId: string, seen: Set<string>): boolean {
+  if (fromId === targetId) return true
+  if (seen.has(fromId)) return false
+  seen.add(fromId)
+  const step = steps.find((item) => item.id === fromId)
+  if (!step) return false
+  return step.dependsOn.some((id) => reaches(steps, id, targetId, seen))
+}
+
+export function dependencyWouldCycle(
+  steps: readonly Step[],
+  dependentId: string,
+  prerequisiteId: string,
+): boolean {
+  return reaches(steps, prerequisiteId, dependentId, new Set())
+}
+
+export function canLink(steps: readonly Step[], dependentId: string, prerequisiteId: string): boolean {
+  if (dependentId === prerequisiteId) return false
+  const dependent = steps.find((step) => step.id === dependentId)
+  const prerequisite = steps.find((step) => step.id === prerequisiteId)
+  if (!dependent || !prerequisite) return false
+  if (dependent.dependsOn.includes(prerequisiteId)) return false
+  return !dependencyWouldCycle(steps, dependentId, prerequisiteId)
+}
+
+export function withDependency(steps: readonly Step[], dependentId: string, prerequisiteId: string): readonly Step[] {
+  if (!canLink(steps, dependentId, prerequisiteId)) return steps
+  return steps.map((step) =>
+    step.id === dependentId ? { ...step, dependsOn: [...step.dependsOn, prerequisiteId] } : step,
+  )
+}
+
+export function withoutDependency(
+  steps: readonly Step[],
+  dependentId: string,
+  prerequisiteId: string,
+): readonly Step[] {
+  const dependent = steps.find((step) => step.id === dependentId)
+  if (!dependent?.dependsOn.includes(prerequisiteId)) return steps
+  return steps.map((step) =>
+    step.id === dependentId
+      ? { ...step, dependsOn: step.dependsOn.filter((id) => id !== prerequisiteId) }
+      : step,
+  )
+}
+
+export function layoutPositions(steps: readonly Step[]): Map<string, { x: number; y: number }> {
+  const depth = new Map<string, number>()
+  const visiting = new Set<string>()
+
+  function depthOf(id: string): number {
+    const cached = depth.get(id)
+    if (cached !== undefined) return cached
+    if (visiting.has(id)) return 0
+    visiting.add(id)
+    const step = steps.find((item) => item.id === id)
+    let value = 0
+    if (step) {
+      for (const dependencyId of step.dependsOn) {
+        if (!steps.some((item) => item.id === dependencyId)) continue
+        value = Math.max(value, depthOf(dependencyId) + 1)
+      }
+    }
+    visiting.delete(id)
+    depth.set(id, value)
+    return value
+  }
+
+  for (const step of steps) depthOf(step.id)
+  const columns = new Map<number, string[]>()
+  for (const step of steps) {
+    const column = depth.get(step.id) ?? 0
+    const ids = columns.get(column) ?? []
+    ids.push(step.id)
+    columns.set(column, ids)
+  }
+  const positions = new Map<string, { x: number; y: number }>()
+  for (const [column, ids] of columns) {
+    ids.forEach((id, index) => {
+      positions.set(id, {
+        x: GRAPH.origin + column * GRAPH.column,
+        y: GRAPH.origin + index * GRAPH.row,
+      })
+    })
+  }
+  return positions
+}
+
+export function settledPositions(
+  steps: readonly Step[],
+  updates: ReadonlyMap<string, { x: number; y: number }>,
+): Step[] {
+  const shown = displayPositions(steps)
+  return steps.map((step) => {
+    const update = updates.get(step.id)
+    if (update) return { ...step, x: update.x, y: update.y }
+    if (step.x === null || step.y === null) {
+      const fallback = shown.get(step.id) ?? { x: GRAPH.origin, y: GRAPH.origin }
+      return { ...step, x: fallback.x, y: fallback.y }
+    }
+    return step
+  })
+}
+
+export function arrangedSteps(steps: readonly Step[]): Step[] {
+  const laidOut = layoutPositions(steps)
+  return steps.map((step) => {
+    const position = laidOut.get(step.id) ?? { x: GRAPH.origin, y: GRAPH.origin }
+    return { ...step, x: position.x, y: position.y }
+  })
+}
+
+export function displayPositions(steps: readonly Step[]): Map<string, { x: number; y: number }> {
+  const laidOut = layoutPositions(steps)
+  const positions = new Map<string, { x: number; y: number }>()
+  for (const step of steps) {
+    const fallback = laidOut.get(step.id) ?? { x: GRAPH.origin, y: GRAPH.origin }
+    positions.set(step.id, {
+      x: step.x ?? fallback.x,
+      y: step.y ?? fallback.y,
+    })
+  }
+  return positions
 }
 
 export function moveItem<T>(items: readonly T[], from: number, to: number): readonly T[] {
@@ -142,7 +331,7 @@ export function parseBackup(data: unknown): Goal[] {
   if (record.app !== undefined && record.app !== BACKUP_APP) {
     throw new Error("This file isn’t a Path backup.")
   }
-  if (record.version !== BACKUP_VERSION) {
+  if (typeof record.version !== 'number' || !READABLE_VERSIONS.has(record.version)) {
     throw new Error('This backup is from a different version of Path.')
   }
   if (!Array.isArray(record.goals)) throw new Error("This file isn’t a Path backup.")
@@ -179,12 +368,18 @@ function parseGoal(value: unknown, index: number): Goal {
     }
     targetDate = record.targetDate
   }
+  const parsedSteps = stepsValue.map((step, stepIndex) => parseStep(step, label, stepIndex))
+  const known = new Set(parsedSteps.map((step) => step.id))
+  const steps = parsedSteps.map((step) => ({
+    ...step,
+    dependsOn: unique(step.dependsOn.filter((id) => id !== step.id && known.has(id))),
+  }))
   return {
     id: requiredString(record.id, `${label} is missing an id.`),
     title,
     why: typeof record.why === 'string' ? oneLine(record.why, LIMITS.why) : '',
     targetDate,
-    steps: stepsValue.map((step, stepIndex) => parseStep(step, label, stepIndex)),
+    steps,
     archived: record.archived === undefined ? false : requiredBoolean(record.archived, label),
     createdAt:
       typeof record.createdAt === 'string' && record.createdAt.trim()
@@ -198,12 +393,43 @@ function parseStep(value: unknown, goalLabel: string, index: number): Step {
   const record = objectRecord(value, label)
   const title = oneLine(requiredString(record.title, `${label} is missing a name.`), LIMITS.step)
   if (!title) throw new Error(`${label} is missing a name.`)
-  if (typeof record.done !== 'boolean') throw new Error(`${label} is missing its done state.`)
   return {
     id: requiredString(record.id, `${label} is missing an id.`),
     title,
-    done: record.done,
+    status: parseStatus(record, label),
+    dependsOn: parseIdList(record.dependsOn),
+    x: finiteNumber(record.x),
+    y: finiteNumber(record.y),
+    hours: parseHours(record.hours),
   }
+}
+
+function parseStatus(record: Record<string, unknown>, label: string): StepStatus {
+  if (typeof record.status === 'string' && (STEP_STATUSES as readonly string[]).includes(record.status)) {
+    return record.status as StepStatus
+  }
+  if (typeof record.done === 'boolean') return record.done ? 'done' : 'not-started'
+  throw new Error(`${label} is missing its status.`)
+}
+
+function parseIdList(value: unknown): string[] {
+  if (value === undefined || value === null) return []
+  if (!Array.isArray(value)) return []
+  return value.filter((item): item is string => typeof item === 'string' && item.trim() !== '').map((item) => item.trim())
+}
+
+function finiteNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
+function parseHours(value: unknown): number | null {
+  if (value === undefined || value === null || value === '') return null
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 10000) return null
+  return Math.round(value * 10) / 10
+}
+
+function unique(ids: string[]): string[] {
+  return [...new Set(ids)]
 }
 
 function objectRecord(value: unknown, label: string): Record<string, unknown> {

@@ -38,13 +38,19 @@ export function HomeView() {
         </ul>
       )}
       <GoalComposer />
-      {archived > 0 ? (
-        <p className="mt-20 text-[14px]">
+      <p className="mt-20 flex flex-wrap gap-x-6 gap-y-2 text-[14px]">
+        <Link href={hrefFor({ name: 'now' })} className="text-[#9a9a9a] hover:text-white">
+          Now
+        </Link>
+        <Link href={hrefFor({ name: 'map' })} className="text-[#9a9a9a] hover:text-white">
+          Map
+        </Link>
+        {archived > 0 ? (
           <Link href={hrefFor({ name: 'archive' })} className="text-[#9a9a9a] hover:text-white">
             Archived · {archived}
           </Link>
-        </p>
-      ) : null}
+        ) : null}
+      </p>
       <p className="mt-16 text-[13px] text-[#9a9a9a]">Stored in this browser.</p>
     </div>
   )

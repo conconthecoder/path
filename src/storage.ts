@@ -3,7 +3,7 @@ import { readBackup, toBackup, type Goal } from './model.ts'
 export const STORAGE_KEY = 'path.v1'
 
 export type LoadState =
-  | { kind: 'ready'; goals: Goal[] }
+  | { kind: 'ready'; goals: Goal[]; migrated: boolean }
   | { kind: 'memory'; goals: Goal[]; message: string }
   | { kind: 'corrupt'; raw: string; message: string }
 
@@ -17,9 +17,9 @@ export function loadState(): LoadState {
   } catch {
     return { kind: 'memory', goals: [], message: memoryMessage }
   }
-  if (raw === null) return { kind: 'ready', goals: [] }
+  if (raw === null) return { kind: 'ready', goals: [], migrated: false }
   try {
-    return { kind: 'ready', goals: readBackup(raw) }
+    return { kind: 'ready', goals: readBackup(raw), migrated: storedVersion(raw) === 1 }
   } catch (error) {
     return {
       kind: 'corrupt',
@@ -37,6 +37,15 @@ export function persistGoals(goals: Goal[]): { ok: true } | { ok: false; message
     return { ok: true }
   } catch {
     return { ok: false, message: saveMessage }
+  }
+}
+
+function storedVersion(raw: string): number | null {
+  try {
+    const parsed = JSON.parse(raw) as { version?: unknown }
+    return typeof parsed.version === 'number' ? parsed.version : null
+  } catch {
+    return null
   }
 }
 

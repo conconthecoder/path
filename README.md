@@ -2,7 +2,7 @@
 
 A quiet place to keep goals and the steps that get you there. One list, stored in the browser, with no account.
 
-Each goal can have a short reason and a target date. Steps stay in order. Checking one off moves the progress line and brings the next step forward. Finished goals can be archived. Export a JSON file when you want a backup, and import it on another browser.
+Each goal can have a short reason and a target date. Steps stay in order, and a step can wait on others. Checking one off moves the progress line and brings the next ready step forward. A step that is still waiting, or marked blocked, is not next. The same steps can be drawn as a graph: drag a node to place it, and drag from its ring to the step that should wait. Finished goals can be archived. Now shows what is in progress, and Map shows every current goal at once. Export a JSON file when you want a backup, and import it on another browser. Older backups still open.
 
 ## Run it locally
 
@@ -43,7 +43,7 @@ Export downloads `path-YYYY-MM-DD.json`.
 ```json
 {
   "app": "path",
-  "version": 1,
+  "version": 2,
   "exportedAt": "2026-11-30T18:00:00.000Z",
   "goals": [
     {
@@ -54,14 +54,22 @@ Export downloads `path-YYYY-MM-DD.json`.
       "archived": false,
       "createdAt": "2026-11-30T18:00:00.000Z",
       "steps": [
-        { "id": "step-id", "title": "Outline the chapters", "done": true }
+        {
+          "id": "step-id",
+          "title": "Outline the chapters",
+          "status": "done",
+          "dependsOn": [],
+          "x": null,
+          "y": null,
+          "hours": null
+        }
       ]
     }
   ]
 }
 ```
 
-Import replaces the goals on that device. If anything is already saved, Path asks first.
+Import replaces the goals on that device. If anything is already saved, Path asks first. A version 1 file, where each step only had `done`, is read and saved as version 2. Status is `not-started`, `in-progress`, `blocked`, or `done`. `dependsOn` lists the steps that have to finish first. `hours` is optional. `x` and `y` remember where a node was left on the graph.
 
 ## Keyboard
 

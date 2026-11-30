@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { formatTarget, nextStep, progressOf, type Goal } from '../model.ts'
+import { effectiveStatus, formatTarget, nextStep, progressOf, type Goal } from '../model.ts'
 import { hrefFor } from '../routes.ts'
 import { useGoals } from '../goals.tsx'
 import { Link } from '../router.tsx'
@@ -18,6 +18,8 @@ export function GoalCard({ goal }: { goal: Goal }) {
   const [confirming, setConfirming] = useState(false)
   const progress = progressOf(goal)
   const upcoming = nextStep(goal)
+  const upcomingStatus = upcoming ? effectiveStatus(upcoming, goal.steps) : null
+  const waiting = !upcoming && progress.total > 0 && progress.done < progress.total
   const target = goal.targetDate ? formatTarget(goal.targetDate) : null
 
   return (
@@ -35,9 +37,11 @@ export function GoalCard({ goal }: { goal: Goal }) {
             <span className="text-[#9a9a9a]">No steps yet</span>
           ) : upcoming ? (
             <span className="flex gap-4">
-              <span className="shrink-0 text-[#9a9a9a]">Next</span>
+              <span className="shrink-0 text-[#9a9a9a]">{upcomingStatus === 'in-progress' ? 'Now' : 'Next'}</span>
               <span className="text-white">{upcoming.title}</span>
             </span>
+          ) : waiting ? (
+            <span className="text-[#9a9a9a]">Waiting on a step</span>
           ) : (
             <span className="text-[#9a9a9a]">All steps done</span>
           )}
