@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { markExported } from '../backup-reminder.ts'
 import { readBackup, type Goal } from '../model.ts'
 import { downloadBackup } from '../storage.ts'
 import { useGoals } from '../goals.tsx'
@@ -6,6 +7,7 @@ import { hrefFor } from '../routes.ts'
 import { Link, useRoute } from '../router.tsx'
 import { TextButton } from './bits.tsx'
 import { ConfirmDialog } from './ConfirmDialog.tsx'
+import { ExportReminder, InstallHint } from './DeviceHints.tsx'
 
 export function Shell({ children }: { children: ReactNode }) {
   const { goals, replaceGoals, saveMessage } = useGoals()
@@ -14,12 +16,23 @@ export function Shell({ children }: { children: ReactNode }) {
   const [pending, setPending] = useState<Goal[] | null>(null)
   const [importError, setImportError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [exportRevision, setExportRevision] = useState(0)
 
   useEffect(() => {
     if (!notice) return
     const timeout = window.setTimeout(() => setNotice(null), 4200)
     return () => window.clearTimeout(timeout)
   }, [notice])
+
+  function exportNow() {
+    downloadBackup(goals)
+    try {
+      markExported(localStorage, Date.now())
+    } catch {
+      // The file already started downloading.
+    }
+    setExportRevision((value) => value + 1)
+  }
 
   function finishImport(incoming: Goal[]) {
     replaceGoals(incoming)
@@ -54,7 +67,7 @@ export function Shell({ children }: { children: ReactNode }) {
             Path
           </Link>
           <div className="flex items-center gap-5">
-            <TextButton type="button" onClick={() => downloadBackup(goals)}>
+            <TextButton type="button" onClick={exportNow}>
               Export
             </TextButton>
             <TextButton type="button" onClick={() => fileRef.current?.click()}>
@@ -83,7 +96,10 @@ export function Shell({ children }: { children: ReactNode }) {
           <p role="alert" className="mb-8 max-w-md text-[14px] leading-relaxed text-white">
             {saveMessage}
           </p>
-        ) : null}
+        ) : (
+          <ExportReminder goalCount={goals.length} revision={exportRevision} onExport={exportNow} />
+        )}
+        <InstallHint />
         <main id="content">{children}</main>
       </div>
       <ConfirmDialog

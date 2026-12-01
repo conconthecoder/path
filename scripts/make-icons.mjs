@@ -1,6 +1,5 @@
-import { deflateSync } from 'node:zlib'
+import { deflateSync, crc32 } from 'node:zlib'
 import { writeFileSync } from 'node:fs'
-import { crc32 } from 'node:zlib'
 
 function chunk(type, data) {
   const typeBuf = Buffer.from(type)
@@ -38,21 +37,45 @@ function png(size, pixel) {
   ])
 }
 
-function progressIcon(size, inset) {
-  return png(size, (x, y) => {
-    const barH = Math.max(4, Math.round(size * 0.018))
-    const y0 = Math.round((size - barH) / 2)
-    const x0 = Math.round(size * inset)
-    const x1 = Math.round(size * (1 - inset))
-    const fillEnd = x0 + Math.round((x1 - x0) * 0.56)
-    if (y >= y0 && y < y0 + barH && x >= x0 && x < x1) {
-      return x < fillEnd ? [255, 255, 255, 255] : [42, 42, 42, 255]
-    }
-    return [0, 0, 0, 255]
+function cover(distance) {
+  const edge = 1.05
+  if (distance <= -edge) return 1
+  if (distance >= edge) return 0
+  const t = (distance + edge) / (2 * edge)
+  const smooth = t * t * (3 - 2 * t)
+  return 1 - smooth
+}
+
+function distToSegment(px, py, x0, y0, x1, y1) {
+  const dx = x1 - x0
+  const dy = y1 - y0
+  const len2 = dx * dx + dy * dy
+  const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((px - x0) * dx + (py - y0) * dy) / len2))
+  return Math.hypot(px - (x0 + t * dx), py - (y0 + t * dy))
+}
+
+// A start, a path, and a destination. Sized so the mark still reads when a
+// phone shows the 180px icon at about 60pt — a hairline bar does not.
+function pathIcon(size, inset) {
+  const y = size / 2
+  const startR = size * 0.05
+  const goalR = size * 0.125
+  const stroke = size * 0.078
+  const x0 = size * inset + startR
+  const x1 = size * (1 - inset) - goalR
+  return png(size, (x, py) => {
+    const px = x + 0.5
+    const yy = py + 0.5
+    const start = Math.hypot(px - x0, yy - y) - startR
+    const goal = Math.hypot(px - x1, yy - y) - goalR
+    const line = distToSegment(px, yy, x0, y, x1, y) - stroke / 2
+    const white = cover(Math.min(start, goal, line))
+    const value = Math.round(255 * white)
+    return [value, value, value, 255]
   })
 }
 
-writeFileSync('public/icon-192.png', progressIcon(192, 0.22))
-writeFileSync('public/icon-512.png', progressIcon(512, 0.22))
-writeFileSync('public/icon-512-maskable.png', progressIcon(512, 0.32))
-writeFileSync('public/apple-touch-icon.png', progressIcon(180, 0.24))
+writeFileSync('public/icon-192.png', pathIcon(192, 0.16))
+writeFileSync('public/icon-512.png', pathIcon(512, 0.16))
+writeFileSync('public/icon-512-maskable.png', pathIcon(512, 0.24))
+writeFileSync('public/apple-touch-icon.png', pathIcon(180, 0.16))
