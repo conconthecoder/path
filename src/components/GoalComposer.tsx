@@ -13,6 +13,7 @@ export function GoalComposer() {
   const [title, setTitle] = useState('')
   const [why, setWhy] = useState('')
   const [targetDate, setTargetDate] = useState('')
+  const [error, setError] = useState<string | null>(null)
   const titleId = useId()
   const whyId = useId()
   const dateId = useId()
@@ -46,16 +47,21 @@ export function GoalComposer() {
     setTitle('')
     setWhy('')
     setTargetDate('')
+    setError(null)
     setOpen(false)
   }
 
   function submit(event: FormEvent) {
     event.preventDefault()
     if (!title.trim()) return
-    const goal = addGoal({ title, why, targetDate: targetDate || null })
-    markFocusStep(goal.id)
-    reset()
-    navigate(hrefFor({ name: 'goal', id: goal.id }))
+    try {
+      const goal = addGoal({ title, why, targetDate: targetDate || null })
+      markFocusStep(goal.id)
+      reset()
+      navigate(hrefFor({ name: 'goal', id: goal.id }))
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not add that goal.')
+    }
   }
 
   if (!open) {
@@ -101,6 +107,7 @@ export function GoalComposer() {
           className="w-fit"
         />
       </Field>
+      {error ? <p className="text-[14px] text-[#9a9a9a]">{error}</p> : null}
       <div className="flex items-center gap-8">
         <SolidButton type="submit" disabled={!title.trim()}>
           Add goal

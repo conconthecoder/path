@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import {
+  assertGoalCapacity,
+  assertStepCapacity,
   canLink,
   countStatuses,
   createGoal,
   effectiveStatus,
   formatTarget,
   GRAPH,
+  LIMITS,
   layoutPositions,
   moveItem,
   nextStep,
@@ -20,7 +23,17 @@ import {
 } from './model.ts'
 
 function step(partial: Partial<Step> & Pick<Step, 'id' | 'title'>): Step {
-  return { status: 'not-started', dependsOn: [], x: null, y: null, hours: null, ...partial }
+  return {
+    status: 'not-started',
+    dependsOn: [],
+    x: null,
+    y: null,
+    hours: null,
+    source: 'app',
+    updatedAt: '2026-11-30T00:00:00.000Z',
+    updatedBy: 'app',
+    ...partial,
+  }
 }
 
 function goal(partial: Partial<Goal> & Pick<Goal, 'id' | 'title'>): Goal {
@@ -30,6 +43,9 @@ function goal(partial: Partial<Goal> & Pick<Goal, 'id' | 'title'>): Goal {
     steps: [],
     archived: false,
     createdAt: '2026-11-30T00:00:00.000Z',
+    source: 'app',
+    updatedAt: '2026-11-30T00:00:00.000Z',
+    updatedBy: 'app',
     ...partial,
   }
 }
@@ -162,6 +178,44 @@ describe('parseBackup', () => {
     expect(created.targetDate).toBeNull()
     expect(created.steps).toEqual([])
     expect(created.archived).toBe(false)
+    expect(created.source).toBe('app')
+    expect(created.updatedBy).toBe('app')
+    expect(created.updatedAt).toBe(created.createdAt)
+  })
+
+  it('keeps a source and fills one in when a backup has none', () => {
+    const kept = parseBackup({
+      app: 'path',
+      version: 2,
+      goals: [
+        {
+          id: 'g',
+          title: 'Run',
+          source: 'Mark',
+          updatedBy: 'agent:grokbot',
+          steps: [{ id: 's', title: 'Go', status: 'not-started', source: 'agent:t3' }],
+        },
+      ],
+    })
+    expect(kept[0]).toMatchObject({ source: 'mark', updatedBy: 'agent:grokbot' })
+    expect(kept[0]?.steps[0]).toMatchObject({ source: 'agent:t3', updatedBy: 'agent:t3' })
+
+    const filled = parseBackup({
+      app: 'path',
+      version: 2,
+      goals: [{ id: 'g', title: 'Run', createdAt: '2026-11-30T00:00:00.000Z', steps: [] }],
+    })
+    expect(filled[0]).toMatchObject({
+      source: 'app',
+      updatedBy: 'app',
+      updatedAt: '2026-11-30T00:00:00.000Z',
+    })
+  })
+
+  it('refuses another goal or step once the limit is reached', () => {
+    expect(() => assertGoalCapacity(LIMITS.goals)).toThrow(/more goals/)
+    expect(() => assertGoalCapacity(LIMITS.goals - 1)).not.toThrow()
+    expect(() => assertStepCapacity(LIMITS.steps)).toThrow(/more steps/)
   })
 
   it('migrates a version 1 backup that only knows done', () => {
@@ -179,8 +233,17 @@ describe('parseBackup', () => {
         },
       ],
     })
-    expect(goals[0]?.steps[0]).toMatchObject({ status: 'done', dependsOn: [], x: null, y: null, hours: null })
-    expect(goals[0]?.steps[1]).toMatchObject({ status: 'not-started', dependsOn: ['a'] })
+    expect(goals[0]?.steps[0]).toMatchObject({
+      status: 'done',
+      dependsOn: [],
+      x: null,
+      y: null,
+      hours: null,
+      source: 'app',
+      updatedBy: 'app',
+    })
+    expect(goals[0]?.steps[1]).toMatchObject({ status: 'not-started', dependsOn: ['a'], source: 'app' })
+    expect(goals[0]).toMatchObject({ source: 'app', updatedBy: 'app' })
     expect(toBackup(goals).version).toBe(2)
   })
 })

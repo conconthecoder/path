@@ -4,7 +4,10 @@ export const LIMITS = {
   step: 160,
   goals: 200,
   steps: 300,
+  source: 40,
 } as const
+
+export const APP_SOURCE = 'app'
 
 export const BACKUP_APP = 'path'
 export const BACKUP_VERSION = 2
@@ -29,6 +32,9 @@ export type Step = {
   x: number | null
   y: number | null
   hours: number | null
+  source: string
+  updatedAt: string
+  updatedBy: string
 }
 
 export type Goal = {
@@ -39,6 +45,9 @@ export type Goal = {
   steps: Step[]
   archived: boolean
   createdAt: string
+  source: string
+  updatedAt: string
+  updatedBy: string
 }
 
 export type Backup = {
@@ -56,9 +65,50 @@ export function createId(): string {
   return crypto.randomUUID()
 }
 
-export function createStep(title: string): Step {
+export class CapacityError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'CapacityError'
+  }
+}
+
+export function cleanSource(value: string): string {
+  return value.trim().toLowerCase().replace(/\s+/g, '').slice(0, LIMITS.source)
+}
+
+export function isSource(value: string): boolean {
+  return /^[a-z0-9][a-z0-9:_-]{0,39}$/.test(value)
+}
+
+export function resolveSource(value: string | undefined | null): string {
+  if (value === undefined || value === null || value.trim() === '') return APP_SOURCE
+  const cleaned = cleanSource(value)
+  if (!isSource(cleaned)) {
+    throw new Error('Source must be a short token such as app, mark, exec, or agent:t3.')
+  }
+  return cleaned
+}
+
+export function assertGoalCapacity(count: number): void {
+  if (count >= LIMITS.goals) throw new CapacityError('Path can’t hold more goals.')
+}
+
+export function assertStepCapacity(count: number): void {
+  if (count >= LIMITS.steps) throw new CapacityError('This goal can’t hold more steps.')
+}
+
+export function assertWithinLimits(goals: readonly Goal[]): void {
+  if (goals.length > LIMITS.goals) throw new CapacityError('Path can’t hold more goals.')
+  for (const goal of goals) {
+    if (goal.steps.length > LIMITS.steps) throw new CapacityError('This goal can’t hold more steps.')
+  }
+}
+
+export function createStep(title: string, source?: string, now = new Date()): Step {
   const cleaned = oneLine(title, LIMITS.step)
   if (!cleaned) throw new Error('A step needs a name.')
+  const actor = resolveSource(source)
+  const at = now.toISOString()
   return {
     id: createId(),
     title: cleaned,
@@ -67,6 +117,9 @@ export function createStep(title: string): Step {
     x: null,
     y: null,
     hours: null,
+    source: actor,
+    updatedAt: at,
+    updatedBy: actor,
   }
 }
 
@@ -74,17 +127,26 @@ export function createGoal(input: {
   title: string
   why: string
   targetDate: string | null
+  source?: string
+  now?: Date
+  id?: string
 }): Goal {
   const title = oneLine(input.title, LIMITS.title)
   if (!title) throw new Error('A goal needs a name.')
+  const now = input.now ?? new Date()
+  const source = resolveSource(input.source)
+  const at = now.toISOString()
   return {
-    id: createId(),
+    id: input.id ?? createId(),
     title,
     why: oneLine(input.why, LIMITS.why),
     targetDate: input.targetDate && isIsoDate(input.targetDate) ? input.targetDate : null,
     steps: [],
     archived: false,
-    createdAt: new Date().toISOString(),
+    createdAt: at,
+    source,
+    updatedAt: at,
+    updatedBy: source,
   }
 }
 
@@ -368,12 +430,14 @@ function parseGoal(value: unknown, index: number): Goal {
     }
     targetDate = record.targetDate
   }
-  const parsedSteps = stepsValue.map((step, stepIndex) => parseStep(step, label, stepIndex))
+  const createdAt = parseTimestamp(record.createdAt, new Date(0).toISOString())
+  const parsedSteps = stepsValue.map((step, stepIndex) => parseStep(step, label, stepIndex, createdAt))
   const known = new Set(parsedSteps.map((step) => step.id))
   const steps = parsedSteps.map((step) => ({
     ...step,
     dependsOn: unique(step.dependsOn.filter((id) => id !== step.id && known.has(id))),
   }))
+  const source = parseSourceField(record.source)
   return {
     id: requiredString(record.id, `${label} is missing an id.`),
     title,
@@ -381,18 +445,19 @@ function parseGoal(value: unknown, index: number): Goal {
     targetDate,
     steps,
     archived: record.archived === undefined ? false : requiredBoolean(record.archived, label),
-    createdAt:
-      typeof record.createdAt === 'string' && record.createdAt.trim()
-        ? record.createdAt
-        : new Date(0).toISOString(),
+    createdAt,
+    source,
+    updatedAt: parseTimestamp(record.updatedAt, createdAt),
+    updatedBy: parseActor(record.updatedBy, source),
   }
 }
 
-function parseStep(value: unknown, goalLabel: string, index: number): Step {
+function parseStep(value: unknown, goalLabel: string, index: number, fallbackAt: string): Step {
   const label = `${goalLabel}, step ${index + 1}`
   const record = objectRecord(value, label)
   const title = oneLine(requiredString(record.title, `${label} is missing a name.`), LIMITS.step)
   if (!title) throw new Error(`${label} is missing a name.`)
+  const source = parseSourceField(record.source)
   return {
     id: requiredString(record.id, `${label} is missing an id.`),
     title,
@@ -401,6 +466,9 @@ function parseStep(value: unknown, goalLabel: string, index: number): Step {
     x: finiteNumber(record.x),
     y: finiteNumber(record.y),
     hours: parseHours(record.hours),
+    source,
+    updatedAt: parseTimestamp(record.updatedAt, fallbackAt),
+    updatedBy: parseActor(record.updatedBy, source),
   }
 }
 
@@ -447,6 +515,25 @@ function requiredString(value: unknown, message: string): string {
 function requiredBoolean(value: unknown, label: string): boolean {
   if (typeof value !== 'boolean') throw new Error(`${label} has an archived flag that isn’t true or false.`)
   return value
+}
+
+function parseSourceField(value: unknown): string {
+  if (typeof value !== 'string') return APP_SOURCE
+  const cleaned = cleanSource(value)
+  return isSource(cleaned) ? cleaned : APP_SOURCE
+}
+
+function parseActor(value: unknown, fallback: string): string {
+  if (typeof value !== 'string') return fallback
+  const cleaned = cleanSource(value)
+  return isSource(cleaned) ? cleaned : fallback
+}
+
+function parseTimestamp(value: unknown, fallback: string): string {
+  if (typeof value !== 'string' || !value.trim()) return fallback
+  const time = Date.parse(value)
+  if (!Number.isFinite(time)) return fallback
+  return new Date(time).toISOString()
 }
 
 function parseLocalDate(iso: string): Date {

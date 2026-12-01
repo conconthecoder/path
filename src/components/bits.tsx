@@ -1,4 +1,5 @@
 import type { ComponentProps, ReactNode } from 'react'
+import { sourceTag } from '../sources.ts'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -139,6 +140,10 @@ export function GripIcon() {
       )}
     </svg>
   )
+}
+
+export function SourceTag({ source }: { source: string }) {
+  return <span className="text-[12px] text-[#6f6f6f]">{sourceTag(source)}</span>
 }
 
 export function MoreIcon() {
