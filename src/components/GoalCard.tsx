@@ -3,7 +3,7 @@ import { effectiveStatus, formatTarget, nextStep, progressOf, type Goal } from '
 import { hrefFor } from '../routes.ts'
 import { useGoals } from '../goals.tsx'
 import { Link } from '../router.tsx'
-import { MoreIcon, Progress } from './bits.tsx'
+import { MoreIcon, Progress, SourceTag } from './bits.tsx'
 import { ConfirmDialog } from './ConfirmDialog.tsx'
 import { Button } from '@/components/ui/button'
 import {
@@ -28,6 +28,9 @@ export function GoalCard({ goal }: { goal: Goal }) {
         <h2 className="text-[1.375rem] font-medium tracking-[-0.03em] text-balance break-words sm:text-[1.5rem]">
           {goal.title}
         </h2>
+        <p className="mt-1">
+          <SourceTag source={goal.source} />
+        </p>
         {goal.why ? <p className="mt-2 text-[15px] leading-relaxed text-pretty text-[#9a9a9a]">{goal.why}</p> : null}
         <div className="mt-5">
           <Progress done={progress.done} total={progress.total} />

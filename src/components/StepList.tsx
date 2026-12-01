@@ -27,7 +27,7 @@ import {
   type StepStatus,
 } from '../model.ts'
 import { useGoals } from '../goals.tsx'
-import { Check, GripIcon, MoreIcon, TextButton } from './bits.tsx'
+import { Check, GripIcon, MoreIcon, SourceTag, TextButton } from './bits.tsx'
 import { LineField } from './LineField.tsx'
 import { Button } from '@/components/ui/button'
 import {
@@ -47,6 +47,7 @@ import { cn } from '@/lib/utils'
 export function StepList({ goal, addRef }: { goal: Goal; addRef?: Ref<HTMLInputElement> }) {
   const { addStep, moveStep } = useGoals()
   const [draft, setDraft] = useState('')
+  const [error, setError] = useState<string | null>(null)
   const [announcement, setAnnouncement] = useState('')
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
@@ -78,8 +79,13 @@ export function StepList({ goal, addRef }: { goal: Goal; addRef?: Ref<HTMLInputE
     event.preventDefault()
     const title = draft.trim()
     if (!title) return
-    addStep(goal.id, title)
-    setDraft('')
+    try {
+      addStep(goal.id, title)
+      setDraft('')
+      setError(null)
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not add that step.')
+    }
   }
 
   return (
@@ -129,6 +135,7 @@ export function StepList({ goal, addRef }: { goal: Goal; addRef?: Ref<HTMLInputE
           Add
         </TextButton>
       </form>
+      {error ? <p className="mt-3 text-[14px] text-[#9a9a9a]">{error}</p> : null}
     </section>
   )
 }
@@ -231,6 +238,11 @@ function StepRow({
             )}
           />
         )}
+        {step.source !== goal.source ? (
+          <p className="pb-1">
+            <SourceTag source={step.source} />
+          </p>
+        ) : null}
         {waiting.length > 0 || (step.hours !== null && step.hours > 0) ? (
           <p className="pb-2 text-[13px] leading-snug text-[#9a9a9a]">
             {waiting.length > 0 ? `After ${waiting.map((item) => item.title).join(', ')}` : null}

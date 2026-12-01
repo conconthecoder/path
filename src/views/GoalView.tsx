@@ -4,7 +4,7 @@ import { useGoals } from '../goals.tsx'
 import { clearFocusStep, peekFocusStep } from '../focus.ts'
 import { hrefFor } from '../routes.ts'
 import { Link, useRoute } from '../router.tsx'
-import { Check, Field, Progress, QuietInput, TextButton } from '../components/bits.tsx'
+import { Check, Field, Progress, QuietInput, SourceTag, TextButton } from '../components/bits.tsx'
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx'
 import { GoalGraph } from '../components/GoalGraph.tsx'
 import { LineField } from '../components/LineField.tsx'
@@ -17,6 +17,7 @@ export function GoalView({ id, graph = false }: { id: string; graph?: boolean })
   const addRef = useRef<HTMLInputElement>(null)
   const [confirming, setConfirming] = useState(false)
   const [draft, setDraft] = useState('')
+  const [addError, setAddError] = useState<string | null>(null)
 
   useEffect(() => {
     document.title = goal ? `${goal.title} · Path` : 'Path'
@@ -52,8 +53,13 @@ export function GoalView({ id, graph = false }: { id: string; graph?: boolean })
     if (!goal) return
     const title = draft.trim()
     if (!title) return
-    addStep(goal.id, title)
-    setDraft('')
+    try {
+      addStep(goal.id, title)
+      setDraft('')
+      setAddError(null)
+    } catch (caught) {
+      setAddError(caught instanceof Error ? caught.message : 'Could not add that step.')
+    }
   }
 
   return (
@@ -62,7 +68,10 @@ export function GoalView({ id, graph = false }: { id: string; graph?: boolean })
         All goals
       </Link>
       {goal.archived ? <p className="mt-8 text-[13px] text-[#9a9a9a]">Archived</p> : null}
-      <h1 className={goal.archived ? 'mt-3' : 'mt-8'}>
+      <p className={goal.archived ? 'mt-2' : 'mt-8'}>
+        <SourceTag source={goal.source} />
+      </p>
+      <h1 className="mt-3">
         <LineField
           value={goal.title}
           label="Goal name"
@@ -187,6 +196,7 @@ export function GoalView({ id, graph = false }: { id: string; graph?: boolean })
               Add
             </TextButton>
           </form>
+          {addError ? <p className="mt-3 text-[14px] text-[#9a9a9a]">{addError}</p> : null}
         </>
       ) : (
         <StepList goal={goal} addRef={addRef} />

@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { countStatuses, effectiveStatus } from '../model.ts'
+import { SourceTag } from '../components/bits.tsx'
 import { hrefFor } from '../routes.ts'
 import { useGoals } from '../goals.tsx'
 import { Link } from '../router.tsx'
@@ -37,6 +38,9 @@ export function NowView() {
                   className="text-[13px] text-[#9a9a9a] hover:text-white"
                 >
                   {goal.title}
+                  <span className="ml-3">
+                    <SourceTag source={goal.source} />
+                  </span>
                 </Link>
                 <p className="mt-1 text-[1.35rem] leading-snug font-medium tracking-[-0.03em] text-balance">
                   {step.title}
@@ -64,6 +68,9 @@ export function NowView() {
                     className="text-[1.125rem] tracking-[-0.02em] hover:text-white"
                   >
                     {goal.title}
+                    <span className="ml-3 align-middle">
+                      <SourceTag source={goal.source} />
+                    </span>
                   </Link>
                   <p className="mt-2 text-[13px] leading-relaxed text-[#9a9a9a] tabular-nums">
                     Not started {counts['not-started']}
