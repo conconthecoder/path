@@ -1,0 +1,13 @@
+{
+  "identifier": "desktop-main",
+  "description": "The live Path site may hide its own window on Escape. Nothing else.",
+  "windows": ["main"],
+  "remote": {
+    "urls": [
+      "https://path-sage.vercel.app",
+      "https://path-sage.vercel.app/",
+      "https://path-sage.vercel.app/*"
+    ]
+  },
+  "permissions": ["allow-hide-window"]
+}

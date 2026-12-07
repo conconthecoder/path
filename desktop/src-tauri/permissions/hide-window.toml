@@ -1,0 +1,9 @@
+[[permission]]
+identifier = "allow-hide-window"
+description = "Lets the Path page hide its window on Escape."
+commands.allow = ["hide_window"]
+
+[[permission]]
+identifier = "deny-hide-window"
+description = "Denies hiding the Path window from the page."
+commands.deny = ["hide_window"]

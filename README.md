@@ -16,7 +16,17 @@ npm test
 npm run build
 ```
 
-`npm test` checks the dependency, merge, and API logic. `npm run build` writes the static site to `dist/`. `npm run preview` serves that build on port 4721.
+`npm test` checks the dependency, merge, and API logic. `npm run build` writes the static site to `dist/`. `npm run preview` serves that build on port 4721. Neither command builds the Mac app.
+
+## Mac menu bar
+
+Path can live in the macOS menu bar. The app loads [https://path-sage.vercel.app](https://path-sage.vercel.app), so a deploy from main shows up without a new desktop build. Goals stay on that Mac between launches.
+
+Download the latest `.dmg` from [GitHub Releases](https://github.com/conconthecoder/path/releases/latest). Drag Path to Applications. The build is unsigned: the first time, right-click Path and choose Open, then Open in the dialog. Path does not ask for any permissions.
+
+Click the menu-bar mark to show or hide a compact window under the menu bar. The menu has Show/Hide, Keep on top, Launch at login, Reload, and Quit. ⌥⌘3 shows the window on the current Space from anywhere; press it again while Path is focused, or press Escape, to hide it.
+
+The project is in `desktop/` (Tauri). It is not part of the Vercel build. The Desktop workflow builds a universal (Apple Silicon and Intel) unsigned `.dmg` on a `desktop-v*` tag, such as `desktop-v0.1.0`, and when the workflow is run by hand.
 
 ## Sync
 

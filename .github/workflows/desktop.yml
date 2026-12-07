@@ -1,0 +1,97 @@
+name: Desktop
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to create (desktop-vX.Y.Z). Leave empty to use desktop-v0.1.<run>.
+        required: false
+        default: ""
+  push:
+    tags:
+      - "desktop-v*"
+
+permissions:
+  contents: write
+
+jobs:
+  dmg:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: version
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            TAG="${{ github.ref_name }}"
+          elif [ -n "${{ inputs.tag }}" ]; then
+            TAG="${{ inputs.tag }}"
+          else
+            TAG="desktop-v0.1.${{ github.run_number }}"
+          fi
+          case "$TAG" in
+            desktop-v*) ;;
+            *) echo "Tag must look like desktop-v1.2.3" >&2; exit 1 ;;
+          esac
+          VERSION="${TAG#desktop-v}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Stamp version
+        working-directory: desktop
+        env:
+          PATH_DESKTOP_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          node --input-type=module -e '
+            import { readFileSync, writeFileSync } from "node:fs"
+            const version = process.env.PATH_DESKTOP_VERSION
+            const path = "src-tauri/tauri.conf.json"
+            const config = JSON.parse(readFileSync(path, "utf8"))
+            config.version = version
+            writeFileSync(path, JSON.stringify(config, null, 2) + "\n")
+          '
+
+      - name: Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Cache Rust
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+
+      - name: Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Install Tauri CLI
+        working-directory: desktop
+        run: npm ci
+
+      - name: Build universal DMG
+        working-directory: desktop
+        run: npm run build -- --target universal-apple-darwin --bundles dmg
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: Path ${{ steps.version.outputs.version }} for Mac
+          target_commitish: ${{ github.sha }}
+          files: desktop/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          fail_on_unmatched_files: true
+          generate_release_notes: false
+          body: |
+            Unsigned Mac build of Path (Apple Silicon and Intel). It loads https://path-sage.vercel.app.
+
+            Drag Path to Applications. The first time, right-click Path and choose Open, then Open in the dialog. Path does not ask for any permissions.
+
+            Click the menu-bar mark, or press ⌥⌘3, to show the window. Press ⌥⌘3 again or Escape to hide it.
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

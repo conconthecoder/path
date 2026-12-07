@@ -12,6 +12,11 @@ dist
 dist-ssr
 *.local
 
+# Mac menu bar app. The web build does not compile it.
+desktop/node_modules
+desktop/src-tauri/target
+desktop/src-tauri/gen
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

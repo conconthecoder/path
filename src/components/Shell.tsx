@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { markExported } from '../backup-reminder.ts'
+import { DESKTOP_SHORTCUT, useDesktopHint } from '../desktop-app.ts'
 import { readBackup, type Goal } from '../model.ts'
 import { downloadBackup } from '../storage.ts'
 import { useGoals } from '../goals.tsx'
@@ -18,6 +19,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const [importError, setImportError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [exportRevision, setExportRevision] = useState(0)
+  const desktopHint = useDesktopHint()
 
   useEffect(() => {
     if (!notice) return
@@ -63,14 +65,19 @@ export function Shell({ children }: { children: ReactNode }) {
         Skip to content
       </a>
       <div className="shell">
-        <header className="mb-14 flex items-center justify-between gap-6">
-          <Link
-            href={hrefFor({ name: 'home' })}
-            className="inline-flex items-center gap-2 text-[15px] font-medium tracking-[-0.02em] text-white"
-          >
-            <Mark className="size-[26px]" />
-            Path
-          </Link>
+        <header className="mb-14 flex items-start justify-between gap-6">
+          <div className="min-w-0">
+            <Link
+              href={hrefFor({ name: 'home' })}
+              className="inline-flex items-center gap-2 text-[15px] font-medium tracking-[-0.02em] text-white"
+            >
+              <Mark className="size-[26px]" />
+              Path
+            </Link>
+            {desktopHint === 'shortcut' ? (
+              <p className="mt-2 text-[12px] leading-none text-[#6f6f6f]">{DESKTOP_SHORTCUT} to show/hide</p>
+            ) : null}
+          </div>
           <div className="flex items-center gap-5">
             <TextButton type="button" onClick={exportNow}>
               Export

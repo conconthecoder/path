@@ -1,5 +1,6 @@
 import { useEffect, useId, useState, type FormEvent } from 'react'
 import { Field, QuietInput, SolidButton, TextButton } from '../components/bits.tsx'
+import { DESKTOP_SHORTCUT, MAC_APP_RELEASE_URL, useDesktopHint } from '../desktop-app.ts'
 import { useGoals } from '../goals.tsx'
 import { Link } from '../router.tsx'
 import { hrefFor } from '../routes.ts'
@@ -11,6 +12,7 @@ export function SettingsView() {
   const [saved, setSaved] = useState(false)
   const tokenId = useId()
   const urlId = useId()
+  const desktopHint = useDesktopHint()
 
   useEffect(() => {
     document.title = 'Sync · Path'
@@ -82,6 +84,14 @@ export function SettingsView() {
         {statusLine(syncStatus, syncSettings.token !== '')}
         {syncMessage ? ` ${syncMessage}` : ''}
       </p>
+      {desktopHint === 'mac-download' ? (
+        <p className="mt-16 max-w-sm text-[13px] leading-relaxed text-[#6f6f6f]">
+          A Mac menu-bar app is available, with {DESKTOP_SHORTCUT} to show or hide.{' '}
+          <a href={MAC_APP_RELEASE_URL} target="_blank" rel="noreferrer" className="text-[#9a9a9a] hover:text-white">
+            Latest release
+          </a>
+        </p>
+      ) : null}
     </div>
   )
 }
