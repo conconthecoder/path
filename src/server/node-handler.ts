@@ -20,7 +20,6 @@ export function nodeHandler(fallbackPath: string, load: () => HandlerDeps) {
     const raw = req.url ?? '/'
     const url = raw.startsWith('http') ? new URL(raw) : new URL(raw, 'https://path.local')
     const path = resolvePath(url, fallbackPath, req.query)
-    console.info(`path ${path}`)
     const headers = new Headers()
     for (const [key, value] of Object.entries(req.headers)) {
       if (typeof value === 'string') headers.set(key, value)
