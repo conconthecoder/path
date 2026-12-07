@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { useGoals } from '../goals.tsx'
 import { addToNow, listFocusable, placedIds, promoteToPrimary, removeFromNow, swapNow } from '../now.ts'
-import type { Goal, Step } from '../model.ts'
-import { TextButton } from '../components/bits.tsx'
+import { todoVisible, type Goal, type Step, type Todo } from '../model.ts'
+import { Check, QuietInput, TextButton } from '../components/bits.tsx'
 
 export function NowView() {
   const { goals, now, setNow, updateStep } = useGoals()
@@ -76,6 +76,8 @@ export function NowView() {
         ) : null}
       </section>
 
+      <TodoList />
+
       <section className="mt-16" aria-label="Add a step">
         <h2 className="text-[13px] text-[#9a9a9a]">Add</h2>
         {ready.length === 0 ? (
@@ -102,6 +104,110 @@ export function NowView() {
         )}
       </section>
     </div>
+  )
+}
+
+function TodoList() {
+  const { todos, goals, addTodo, setTodoDone, deleteTodo, promoteTodo } = useGoals()
+  const [title, setTitle] = useState('')
+  const [promoting, setPromoting] = useState<string | null>(null)
+  const shown = todos.filter((todo) => todoVisible(todo))
+  const open = shown.filter((todo) => !todo.done)
+  const done = shown.filter((todo) => todo.done)
+  const choices = goals.filter((goal) => !goal.archived)
+
+  function submit(event: FormEvent) {
+    event.preventDefault()
+    const next = title.trim()
+    if (!next) return
+    addTodo(next)
+    setTitle('')
+  }
+
+  return (
+    <section className="mt-16" aria-label="To-dos" data-testid="now-todos">
+      <h2 className="text-[13px] text-[#9a9a9a]">To-dos</h2>
+      <p className="mt-3 text-[15px] text-[#6f6f6f]">Quick notes. Not tied to a goal. Done items leave this list after a day.</p>
+      <form onSubmit={submit} className="mt-6">
+        <QuietInput
+          value={title}
+          onChange={(event) => setTitle(event.target.value)}
+          placeholder="Add a to-do"
+          aria-label="New to-do"
+          maxLength={160}
+        />
+      </form>
+      {shown.length === 0 ? <p className="mt-6 text-[15px] text-[#6f6f6f]">Nothing here.</p> : null}
+      <ul className="mt-2">
+        {[...open, ...done].map((todo) => (
+          <TodoRow
+            key={todo.id}
+            todo={todo}
+            promoting={promoting === todo.id}
+            choices={choices}
+            onToggle={() => setTodoDone(todo.id, !todo.done)}
+            onDelete={() => {
+              deleteTodo(todo.id)
+              setPromoting((current) => (current === todo.id ? null : current))
+            }}
+            onPromoteToggle={() => setPromoting((current) => (current === todo.id ? null : todo.id))}
+            onPromote={(goalId) => {
+              promoteTodo(todo.id, goalId)
+              setPromoting(null)
+            }}
+          />
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+function TodoRow({
+  todo,
+  promoting,
+  choices,
+  onToggle,
+  onDelete,
+  onPromoteToggle,
+  onPromote,
+}: {
+  todo: Todo
+  promoting: boolean
+  choices: Goal[]
+  onToggle: () => void
+  onDelete: () => void
+  onPromoteToggle: () => void
+  onPromote: (goalId: string) => void
+}) {
+  return (
+    <li className="border-t border-white/10 py-2">
+      <div className="flex items-start gap-1">
+        <Check checked={todo.done} label={todo.done ? `Reopen ${todo.title}` : `Done ${todo.title}`} onToggle={onToggle} />
+        <div className="min-w-0 flex-1 pt-2.5">
+          <p className={todo.done ? 'text-[16px] leading-snug text-[#6f6f6f] line-through' : 'text-[16px] leading-snug'}>
+            {todo.title}
+          </p>
+          <div className="flex gap-5">
+            <TextButton type="button" aria-expanded={promoting} onClick={onPromoteToggle}>
+              Promote
+            </TextButton>
+            <TextButton type="button" onClick={onDelete}>
+              Delete
+            </TextButton>
+          </div>
+          {promoting ? (
+            <div className="flex flex-col items-start" role="group" aria-label={`Promote ${todo.title} onto`}>
+              {choices.length === 0 ? <p className="py-2 text-[14px] text-[#6f6f6f]">Add a goal first.</p> : null}
+              {choices.map((goal) => (
+                <TextButton key={goal.id} type="button" onClick={() => onPromote(goal.id)}>
+                  {goal.title}
+                </TextButton>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      </div>
+    </li>
   )
 }
 

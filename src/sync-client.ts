@@ -1,6 +1,7 @@
 import { parseHubState, type HubState } from './hub.ts'
 import type { SyncSettings } from './settings.ts'
 import { createRequestBudget } from './sync-budget.ts'
+import type { SyncProblem } from './sync-once.ts'
 
 export type PullResult =
   | { ok: true; notModified: true }
@@ -10,6 +11,22 @@ export type PullResult =
 export type PushResult = { ok: true; state: HubState } | { ok: false; status: number | null; message: string }
 
 const budget = createRequestBudget()
+
+type ProblemListener = (problem: SyncProblem) => void
+let onProblem: ProblemListener | null = null
+
+/** The app registers this so a failed hub call stops polling and shows the sync flag. */
+export function setSyncProblemListener(listener: ProblemListener | null) {
+  onProblem = listener
+}
+
+export function restoreClientBudget(stamps: readonly number[]) {
+  budget.restore(stamps)
+}
+
+function flag(status: number | null, reason: string) {
+  onProblem?.({ status, at: new Date().toISOString(), reason })
+}
 
 export function hubUrl(apiUrl: string, path: string): string {
   const trimmed = apiUrl.trim().replace(/\/$/, '').replace(/\/api$/, '')
@@ -57,6 +74,37 @@ export async function pushHub(settings: SyncSettings, state: HubState, revision:
     return { ok: true, state: parseHubState(body) }
   } catch {
     return { ok: false, status: null, message: 'Couldn’t reach Path.' }
+  }
+}
+
+export async function authedJson(
+  settings: SyncSettings,
+  path: string,
+  init: { method?: string; body?: unknown; match?: number } = {},
+): Promise<{ status: number; body: unknown }> {
+  const slot = budget.take(Date.now())
+  if (!slot.ok) {
+    flag(429, 'Too many sync requests.')
+    return { status: 429, body: { error: 'Too many sync requests.' } }
+  }
+  try {
+    const response = await fetch(hubUrl(settings.apiUrl, path), {
+      method: init.method ?? 'GET',
+      credentials: 'omit',
+      headers: {
+        ...authHeaders(settings),
+        ...(init.body !== undefined ? { 'content-type': 'application/json' } : {}),
+        ...(init.match !== undefined ? { 'if-match': `"${init.match}"` } : {}),
+      },
+      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+      signal: AbortSignal.timeout(20_000),
+    })
+    const body = await readBody(response)
+    if (!response.ok) flag(response.status, failureMessage(response, body))
+    return { status: response.status, body }
+  } catch {
+    flag(null, 'Couldn’t reach Path.')
+    throw new Error('Couldn’t reach Path.')
   }
 }
 
