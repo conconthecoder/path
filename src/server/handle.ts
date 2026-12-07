@@ -1,21 +1,33 @@
-import { CapacityError, NATURES, PRIORITIES, STEP_STATUSES, resolveSource, type Nature, type Priority, type StepStatus } from '../model.ts'
+import { dollarsToCents } from '../finance.ts'
+import { CapacityError, NATURES, PAYOUT_KINDS, PAYOUT_STATUSES, PRIORITIES, STEP_STATUSES, AREAS, isIsoDate, resolveSource, type Area, type Nature, type PayoutKind, type PayoutStatus, type Priority, type StepStatus } from '../model.ts'
 import {
   ACTIVITY_LIMIT,
   HubError,
   commit,
   deleteGoal,
+  deletePayout,
   deleteStep,
+  deleteTodo,
   parseHubState,
   replaceHub,
+  restoreHub,
   setGoalArchived,
   setStepStatus,
   upsertGoal,
+  upsertPayout,
   upsertStep,
+  upsertTodo,
+  promoteTodo,
   type BlobStore,
   type GoalInput,
   type HubState,
+  type PayoutInput,
   type StepInput,
+  type TodoInput,
 } from '../hub.ts'
+import { routeFinance, type FinanceDeps } from './finance-api.ts'
+import type { EnrollmentStore } from './enrollments.ts'
+import type { TellerClient, TellerConfig } from './teller.ts'
 
 export type ApiRequest = {
   method: string
@@ -35,11 +47,14 @@ export type ApiResponse = {
 export type HandlerDeps = {
   store: BlobStore
   token: string | undefined
+  teller?: TellerConfig | null
+  enrollments?: EnrollmentStore
+  tellerClient?: TellerClient
 }
 
 const CORS: Record<string, string> = {
   'access-control-allow-origin': '*',
-  'access-control-allow-methods': 'GET, POST, PUT, DELETE, OPTIONS',
+  'access-control-allow-methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
   'access-control-allow-headers': 'Authorization, Content-Type, If-Match, X-Path-Source',
   'access-control-expose-headers': 'ETag',
   'cache-control': 'no-store',
@@ -50,7 +65,7 @@ export async function handleApi(req: ApiRequest, deps: HandlerDeps): Promise<Api
   try {
     const denied = authorize(req, deps.token)
     if (denied) return denied
-    return await route(req, deps.store)
+    return await route(req, deps)
   } catch (error) {
     if (error instanceof HubError) return json(error.status, { error: error.message })
     if (error instanceof CapacityError) return json(400, { error: error.message })
@@ -62,7 +77,8 @@ export async function handleApi(req: ApiRequest, deps: HandlerDeps): Promise<Api
   }
 }
 
-async function route(req: ApiRequest, store: BlobStore): Promise<ApiResponse> {
+async function route(req: ApiRequest, deps: HandlerDeps): Promise<ApiResponse> {
+  const store = deps.store
   const method = req.method.toUpperCase()
   const path = req.path.replace(/\/$/, '') || '/'
   if (method === 'GET' && path === '/api/state') return readState(store)
@@ -74,7 +90,27 @@ async function route(req: ApiRequest, store: BlobStore): Promise<ApiResponse> {
   if (method === 'DELETE' && path === '/api/steps') return removeStep(req, store)
   if (method === 'POST' && path === '/api/steps/status') return writeStatus(req, store)
   if (method === 'GET' && path === '/api/activity') return readActivity(req, store)
+  if (method === 'GET' && path === '/api/todos') return readTodos(store)
+  if ((method === 'POST' || method === 'PATCH') && path === '/api/todos') return writeTodo(req, store)
+  if (method === 'DELETE' && path === '/api/todos') return removeTodo(req, store)
+  if (method === 'POST' && path === '/api/todos/promote') return promote(req, store)
+  if (method === 'GET' && path === '/api/payouts') return readPayouts(store)
+  if ((method === 'POST' || method === 'PATCH') && path === '/api/payouts') return writePayout(req, store)
+  if (method === 'DELETE' && path === '/api/payouts') return removePayout(req, store)
+  if (method === 'GET' && path === '/api/snapshots') return readSnapshots(store)
+  if (method === 'POST' && path === '/api/snapshots/restore') return restoreSnapshot(req, store)
+  const finance = await routeFinance(method, path, req.search, req.body, financeDeps(store, deps))
+  if (finance) return finance
   return json(404, { error: 'No Path route here.' })
+}
+
+function financeDeps(store: BlobStore, deps: HandlerDeps): FinanceDeps {
+  return {
+    teller: deps.teller ?? null,
+    enrollments: deps.enrollments,
+    tellerClient: deps.tellerClient,
+    readHub: async () => (await store.read()).state,
+  }
 }
 
 async function readState(store: BlobStore): Promise<ApiResponse> {
@@ -171,6 +207,94 @@ async function writeStatus(req: ApiRequest, store: BlobStore): Promise<ApiRespon
   return json(200, { revision: result.state.revision, goal, step }, etag(result.state.revision))
 }
 
+async function readTodos(store: BlobStore): Promise<ApiResponse> {
+  const loaded = await store.read()
+  return json(200, { revision: loaded.state.revision, todos: loaded.state.todos }, etag(loaded.state.revision))
+}
+
+async function writeTodo(req: ApiRequest, store: BlobStore): Promise<ApiResponse> {
+  const body = bodyRecord(req.body)
+  const actor = actorFrom(req, body)
+  const input = todoInput(body, req.method.toUpperCase() === 'PATCH')
+  const result = await commit(store, expectedRevision(req, body, false), (current) => upsertTodo(current, input, actor))
+  if (!result.ok) return conflict(result.state)
+  const wanted = input.id?.trim()
+  const todo = (wanted ? result.state.todos.find((item) => item.id === wanted) : undefined) ?? result.state.todos.at(-1) ?? null
+  return json(200, { revision: result.state.revision, todo }, etag(result.state.revision))
+}
+
+async function removeTodo(req: ApiRequest, store: BlobStore): Promise<ApiResponse> {
+  const id = req.search.get('id') ?? ''
+  if (!id) throw new HubError(400, 'Delete needs an id.')
+  const result = await commit(store, expectedRevision(req, null, false), (current) => deleteTodo(current, id, actorFrom(req, null)))
+  if (!result.ok) return conflict(result.state)
+  return json(200, { revision: result.state.revision, deleted: id }, etag(result.state.revision))
+}
+
+async function promote(req: ApiRequest, store: BlobStore): Promise<ApiResponse> {
+  const body = bodyRecord(req.body)
+  if (typeof body.id !== 'string' || typeof body.goalId !== 'string') {
+    throw new HubError(400, 'Promote needs an id and a goalId.')
+  }
+  const actor = actorFrom(req, body)
+  const result = await commit(store, expectedRevision(req, body, false), (current) =>
+    promoteTodo(current, body.id as string, body.goalId as string, actor),
+  )
+  if (!result.ok) return conflict(result.state)
+  const goal = result.state.goals.find((item) => item.id === body.goalId) ?? null
+  const todo = result.state.todos.find((item) => item.id === body.id) ?? null
+  const step = goal?.steps.at(-1) ?? null
+  return json(200, { revision: result.state.revision, goal, step, todo }, etag(result.state.revision))
+}
+
+async function readPayouts(store: BlobStore): Promise<ApiResponse> {
+  const loaded = await store.read()
+  return json(200, { revision: loaded.state.revision, payouts: loaded.state.payouts }, etag(loaded.state.revision))
+}
+
+async function writePayout(req: ApiRequest, store: BlobStore): Promise<ApiResponse> {
+  const body = bodyRecord(req.body)
+  const actor = actorFrom(req, body)
+  const input = payoutInput(body, req.method.toUpperCase() === 'PATCH')
+  const result = await commit(store, expectedRevision(req, body, false), (current) => upsertPayout(current, input, actor))
+  if (!result.ok) return conflict(result.state)
+  const wanted = input.id?.trim()
+  const payout =
+    (wanted ? result.state.payouts.find((item) => item.id === wanted) : undefined) ?? result.state.payouts.at(-1) ?? null
+  return json(200, { revision: result.state.revision, payout }, etag(result.state.revision))
+}
+
+async function removePayout(req: ApiRequest, store: BlobStore): Promise<ApiResponse> {
+  const id = req.search.get('id') ?? ''
+  if (!id) throw new HubError(400, 'Delete needs an id.')
+  const result = await commit(store, expectedRevision(req, null, false), (current) =>
+    deletePayout(current, id, actorFrom(req, null)),
+  )
+  if (!result.ok) return conflict(result.state)
+  return json(200, { revision: result.state.revision, deleted: id }, etag(result.state.revision))
+}
+
+async function readSnapshots(store: BlobStore): Promise<ApiResponse> {
+  if (!store.snapshots) return json(500, { error: 'Snapshots are not available.' })
+  const snapshots = await store.snapshots.list()
+  const loaded = await store.read()
+  return json(200, { revision: loaded.state.revision, snapshots }, etag(loaded.state.revision))
+}
+
+async function restoreSnapshot(req: ApiRequest, store: BlobStore): Promise<ApiResponse> {
+  if (!store.snapshots) return json(500, { error: 'Snapshots are not available.' })
+  const body = bodyRecord(req.body)
+  if (typeof body.day !== 'string' || !isIsoDate(body.day)) throw new HubError(400, 'Restore needs a YYYY-MM-DD day.')
+  const snapshot = await store.snapshots.read(body.day)
+  if (!snapshot) throw new HubError(404, 'That day has no snapshot.')
+  const actor = actorFrom(req, body)
+  const result = await commit(store, expectedRevision(req, body, false), (current) =>
+    restoreHub(current, snapshot, actor, body.day as string),
+  )
+  if (!result.ok) return conflict(result.state)
+  return json(200, result.state, etag(result.state.revision))
+}
+
 async function readActivity(req: ApiRequest, store: BlobStore): Promise<ApiResponse> {
   const limit = limitOf(req.search)
   const loaded = await store.read()
@@ -254,8 +378,73 @@ function goalInput(body: Record<string, unknown>): GoalInput {
     }
     input.nature = body.nature as Nature | null
   }
+  if (body.area !== undefined) {
+    if (body.area !== null && (typeof body.area !== 'string' || !(AREAS as readonly string[]).includes(body.area))) {
+      throw new HubError(400, 'Area must be modeling, cs, or null.')
+    }
+    input.area = body.area as Area | null
+  }
   if (typeof body.source === 'string') input.source = body.source
   return input
+}
+
+function todoInput(body: Record<string, unknown>, patch: boolean): TodoInput {
+  const input: TodoInput = {}
+  if (body.id !== undefined) {
+    if (typeof body.id !== 'string') throw new HubError(400, 'To-do id must be a string.')
+    input.id = body.id
+  } else if (patch) throw new HubError(400, 'Update needs an id.')
+  if (body.title !== undefined) {
+    if (typeof body.title !== 'string') throw new HubError(400, 'To-do title must be a string.')
+    input.title = body.title
+  }
+  if (body.done !== undefined) {
+    if (typeof body.done !== 'boolean') throw new HubError(400, 'Done must be true or false.')
+    input.done = body.done
+  }
+  if (typeof body.source === 'string') input.source = body.source
+  return input
+}
+
+function payoutInput(body: Record<string, unknown>, patch: boolean): PayoutInput {
+  const input: PayoutInput = {}
+  if (body.id !== undefined) {
+    if (typeof body.id !== 'string') throw new HubError(400, 'Payout id must be a string.')
+    input.id = body.id
+  } else if (patch) throw new HubError(400, 'Update needs an id.')
+  if (body.title !== undefined) {
+    if (typeof body.title !== 'string') throw new HubError(400, 'Payout title must be a string.')
+    input.title = body.title
+  }
+  if (body.amountCents !== undefined || body.amount !== undefined) input.amountCents = amountCentsOf(body)
+  if (body.date !== undefined) {
+    if (typeof body.date !== 'string') throw new HubError(400, 'Payout date must be a YYYY-MM-DD date.')
+    input.date = body.date
+  }
+  if (body.status !== undefined) {
+    if (typeof body.status !== 'string' || !(PAYOUT_STATUSES as readonly string[]).includes(body.status)) {
+      throw new HubError(400, 'Payout status must be expected or received.')
+    }
+    input.status = body.status as PayoutStatus
+  }
+  if (body.kind !== undefined) {
+    if (typeof body.kind !== 'string' || !(PAYOUT_KINDS as readonly string[]).includes(body.kind)) {
+      throw new HubError(400, 'Payout kind must be payday, brand, or other.')
+    }
+    input.kind = body.kind as PayoutKind
+  }
+  if (typeof body.source === 'string') input.source = body.source
+  return input
+}
+
+function amountCentsOf(body: Record<string, unknown>): number {
+  if (body.amountCents !== undefined) {
+    if (typeof body.amountCents !== 'number') throw new HubError(400, 'amountCents must be a whole number of cents.')
+    return body.amountCents
+  }
+  const cents = dollarsToCents(body.amount)
+  if (cents === null) throw new HubError(400, 'Amount must be a dollar value such as 1500 or 1500.50.')
+  return cents
 }
 
 function stepInput(body: Record<string, unknown>): StepInput {

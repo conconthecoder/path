@@ -1,6 +1,6 @@
 # Path
 
-A quiet place to keep goals and the steps that get you there. A step can wait on other steps, and the same path can be read as a list or a graph. Goals stay in this browser, and can also sync to one shared hub so Mark, the exec setup, and coding agents can update the same list.
+A quiet place to keep goals and the steps that get you there. A step can wait on other steps, and the same path can be read as a list or a graph. The Now view also holds a short to-do list that is not tied to a goal. Goals stay in this browser, and can also sync to one shared hub so Mark, the exec setup, and coding agents can update the same list.
 
 ## Run it
 
@@ -45,6 +45,7 @@ node scripts/path-cli.mjs list
 node scripts/path-cli.mjs pull
 node scripts/path-cli.mjs push
 node scripts/path-cli.mjs add-goal --title "Call the clinic" --source agent:t3
+node scripts/path-cli.mjs add-todo --title "Email Dana" --source agent:t3
 ```
 
 `pull` and `push` use `~/Path/path.json` unless you pass `--file`. The token can also live in `~/.config/path/token`. Link that same path from Chrome if both should share one file.
@@ -57,4 +58,28 @@ Import this repository and use these settings:
 - Build command: `npm run build`
 - Output directory: `dist`
 
-Routes use the URL hash (`#/`, `#/goal/...`, `#/now`, `#/map`, `#/activity`, `#/settings`), so the host only has to serve `index.html` for the app. Files in `/api` are the sync functions. There is no `vercel.json`. The project already has `PATH_API_TOKEN` and `BLOB_READ_WRITE_TOKEN`. The web app manifest, icons, and service worker are part of the build, so the deployed site can be added to an iPhone home screen from Safari.
+Routes use the URL hash (`#/now`, `#/goals`, `#/graph`, `#/goal/...`, `#/activity`, `#/history`, `#/modeling`, `#/cs`, `#/money`, `#/archive`, `#/settings`), so the host only has to serve `index.html` for the app. Files in `/api` are the sync functions. There is no `vercel.json`. The project already has `PATH_API_TOKEN` and `BLOB_READ_WRITE_TOKEN`. The web app manifest, icons, and service worker are part of the build, so the deployed site can be added to an iPhone home screen from Safari.
+
+History (`#/history`) lists one hub snapshot per day, kept for 30 days, taken on the first save of that day. Restore asks first.
+
+Modeling and CS (`#/modeling`, `#/cs`) are empty area pages. A goal can later be filed there by setting `area` to `modeling` or `cs` on the goal API. The pages stay empty until something does.
+
+## Teller
+
+Money (`#/money`) reads balances from [Teller](https://teller.io/docs). The browser never sees an access token. Connect posts the enrollment to `/api/finance/enrollments`, and the function stores it in the private blob.
+
+Path does not invent balances. Until the variables below are set, Money says **Not connected**. `#/money?sample=1` is a labeled layout preview, not a bank.
+
+1. Create a Teller account and an application at [teller.io](https://teller.io).
+2. Copy the application id.
+3. For development or production, download the application certificate and private key. Sandbox can run with the application id and `TELLER_ENV=sandbox` and no certificate.
+4. On the Vercel project `path`, set these environment variables. Do not commit them, and do not put the key in the client.
+
+   - `TELLER_APP_ID` — application id
+   - `TELLER_ENV` — `sandbox`, `development`, or `production`
+   - `TELLER_CERT` — certificate PEM, or base64 of that PEM. Newlines may be `\n`.
+   - `TELLER_KEY` — private key PEM, or base64 of that PEM.
+
+5. Redeploy. Open Money and choose **Connect bank**.
+
+`PATH_API_TOKEN` still guards every finance route. Enrollment tokens live only in the private blob (`path/finance/enrollments.json`). A future Google Sheets import of brand deals is stubbed at `src/server/brand-deals.ts` (`googleSheetsBrandDeals`) and is not wired up. Add payouts by hand, or with `POST /api/payouts`. Details are in [API.md](API.md).

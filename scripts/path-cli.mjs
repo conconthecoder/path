@@ -113,15 +113,26 @@ function printList(state) {
     return
   }
   const goals = Array.isArray(state?.goals) ? state.goals : []
+  const todos = Array.isArray(state?.todos) ? state.todos : []
+  const payouts = Array.isArray(state?.payouts) ? state.payouts : []
   process.stdout.write(`revision ${state?.revision ?? 0}\n`)
-  if (goals.length === 0) {
-    process.stdout.write('No goals.\n')
-    return
-  }
+  if (goals.length === 0) process.stdout.write('No goals.\n')
   for (const goal of goals) {
     process.stdout.write(`\n[${goal.source}] ${goal.title}${goal.archived ? ' (archived)' : ''}\n  ${goal.id}\n`)
     for (const step of goal.steps ?? []) {
       process.stdout.write(`  - ${step.title} [${step.status}] ${step.id}\n`)
+    }
+  }
+  const open = todos.filter((todo) => !todo.done)
+  if (open.length > 0) {
+    process.stdout.write('\nTo-dos\n')
+    for (const todo of open) process.stdout.write(`  - ${todo.title} ${todo.id}\n`)
+  }
+  if (payouts.length > 0) {
+    process.stdout.write('\nPayouts\n')
+    for (const payout of payouts) {
+      const dollars = (payout.amountCents / 100).toFixed(2)
+      process.stdout.write(`  - ${payout.date} ${payout.title} $${dollars} [${payout.status}] ${payout.id}\n`)
     }
   }
 }
@@ -216,13 +227,59 @@ async function main() {
     )
     return
   }
+  if (command === 'add-todo') {
+    if (!flags.title) fail('add-todo needs --title.')
+    const result = await api('POST', '/api/todos', { title: flags.title, ...(flags.id ? { id: flags.id } : {}) })
+    process.stdout.write(`${JSON.stringify({ revision: result?.revision, id: result?.todo?.id, title: result?.todo?.title }, null, 2)}\n`)
+    return
+  }
+  if (command === 'done-todo') {
+    if (!flags.id) fail('done-todo needs --id.')
+    const result = await api('PATCH', '/api/todos', { id: flags.id, done: flags.done === 'false' ? false : true })
+    process.stdout.write(`${JSON.stringify({ revision: result?.revision, id: result?.todo?.id, done: result?.todo?.done }, null, 2)}\n`)
+    return
+  }
+  if (command === 'delete-todo') {
+    if (!flags.id) fail('delete-todo needs --id.')
+    const result = await api('DELETE', `/api/todos?id=${encodeURIComponent(flags.id)}`)
+    process.stdout.write(`${JSON.stringify({ revision: result?.revision, deleted: result?.deleted }, null, 2)}\n`)
+    return
+  }
+  if (command === 'promote-todo') {
+    if (!flags.id || !flags.goal) fail('promote-todo needs --id and --goal.')
+    const result = await api('POST', '/api/todos/promote', { id: flags.id, goalId: flags.goal })
+    process.stdout.write(
+      `${JSON.stringify({ revision: result?.revision, stepId: result?.step?.id, goalId: flags.goal }, null, 2)}\n`,
+    )
+    return
+  }
+  if (command === 'add-payout') {
+    if (!flags.title || !flags.amount || !flags.date) fail('add-payout needs --title, --amount, and --date.')
+    const result = await api('POST', '/api/payouts', {
+      title: flags.title,
+      amount: flags.amount,
+      date: flags.date,
+      ...(flags.kind ? { kind: flags.kind } : {}),
+      ...(flags.status ? { status: flags.status } : {}),
+      ...(flags.id ? { id: flags.id } : {}),
+    })
+    process.stdout.write(
+      `${JSON.stringify({ revision: result?.revision, id: result?.payout?.id, title: result?.payout?.title }, null, 2)}\n`,
+    )
+    return
+  }
   fail(`Usage:
   node scripts/path-cli.mjs list [--json]
   node scripts/path-cli.mjs pull [--file ~/Path/path.json]
   node scripts/path-cli.mjs push [--file ~/Path/path.json]
   node scripts/path-cli.mjs add-goal --title "..." [--why "..."] [--date YYYY-MM-DD] [--source agent:t3]
   node scripts/path-cli.mjs add-step --goal <id> --title "..." [--source agent:t3]
-  node scripts/path-cli.mjs set-status --goal <id> --step <id> --status done [--source agent:grokbot]`)
+  node scripts/path-cli.mjs set-status --goal <id> --step <id> --status done [--source agent:grokbot]
+  node scripts/path-cli.mjs add-todo --title "..." [--source agent:t3]
+  node scripts/path-cli.mjs done-todo --id <id> [--done false]
+  node scripts/path-cli.mjs delete-todo --id <id>
+  node scripts/path-cli.mjs promote-todo --id <id> --goal <id>
+  node scripts/path-cli.mjs add-payout --title "..." --amount 1500.00 --date YYYY-MM-DD [--kind brand] [--status expected]`)
 }
 
 await main()

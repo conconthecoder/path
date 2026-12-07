@@ -66,8 +66,12 @@ export function PrimaryNav() {
   )
 }
 
-const MORE: { name: 'activity' | 'archive' | 'settings'; label: string }[] = [
+const MORE: { name: 'activity' | 'history' | 'modeling' | 'cs' | 'money' | 'archive' | 'settings'; label: string }[] = [
   { name: 'activity', label: 'Activity' },
+  { name: 'history', label: 'History' },
+  { name: 'modeling', label: 'Modeling' },
+  { name: 'cs', label: 'CS' },
+  { name: 'money', label: 'Money' },
   { name: 'archive', label: 'Archive' },
   { name: 'settings', label: 'Settings' },
 ]

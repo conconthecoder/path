@@ -37,6 +37,7 @@ function goal(partial: Partial<Goal> & Pick<Goal, 'id' | 'title'>): Goal {
     category: '',
     priority: 'none',
     nature: null,
+    area: null,
     steps: [],
     archived: false,
     createdAt: at('01'),
