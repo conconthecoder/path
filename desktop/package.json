@@ -1,0 +1,13 @@
+{
+  "name": "path-desktop",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Path menu bar for macOS. Not part of the web build.",
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.0"
+  }
+}

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Mark } from './Mark.tsx'
+import { useDesktopHint } from '../desktop-app.ts'
 import { reminderVisible, snoozeExportReminder } from '../backup-reminder.ts'
 import {
   installMode,
@@ -71,6 +72,7 @@ if (typeof window !== 'undefined') {
 }
 
 export function InstallHint() {
+  const desktop = useDesktopHint() === 'shortcut'
   const [dismissed, setDismissed] = useState(() => readDismissed())
   const [standalone, setStandalone] = useState(() => readStandalone())
   const [ios, setIos] = useState(() => readIos())
@@ -125,7 +127,7 @@ export function InstallHint() {
     ios,
     canPrompt: promptEvent !== null,
   })
-  if (mode === 'hidden') return null
+  if (desktop || mode === 'hidden') return null
 
   return (
     <div className={hintRow}>
