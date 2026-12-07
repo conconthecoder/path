@@ -1,25 +1,37 @@
+import { parseHubState, type Activity, type HubState, type Tombstone } from './hub.ts'
 import { readBackup, toBackup, type Goal } from './model.ts'
 
 export const STORAGE_KEY = 'path.v1'
 
+export type SyncMeta = {
+  revision: number
+  tombstones: Tombstone[]
+  activity: Activity[]
+  base: HubState | null
+}
+
 export type LoadState =
-  | { kind: 'ready'; goals: Goal[]; migrated: boolean }
-  | { kind: 'memory'; goals: Goal[]; message: string }
+  | { kind: 'ready'; goals: Goal[]; meta: SyncMeta; migrated: boolean }
+  | { kind: 'memory'; goals: Goal[]; meta: SyncMeta; message: string }
   | { kind: 'corrupt'; raw: string; message: string }
 
 const memoryMessage = 'This browser is not storing data. Export a backup before you leave.'
 const saveMessage = 'Could not save on this device. Export a backup before you leave.'
+
+export function emptyMeta(): SyncMeta {
+  return { revision: 0, tombstones: [], activity: [], base: null }
+}
 
 export function loadState(): LoadState {
   let raw: string | null
   try {
     raw = localStorage.getItem(STORAGE_KEY)
   } catch {
-    return { kind: 'memory', goals: [], message: memoryMessage }
+    return { kind: 'memory', goals: [], meta: emptyMeta(), message: memoryMessage }
   }
-  if (raw === null) return { kind: 'ready', goals: [], migrated: false }
+  if (raw === null) return { kind: 'ready', goals: [], meta: emptyMeta(), migrated: false }
   try {
-    return { kind: 'ready', goals: readBackup(raw), migrated: storedVersion(raw) === 1 }
+    return { kind: 'ready', goals: readBackup(raw), meta: readMeta(raw), migrated: storedVersion(raw) === 1 }
   } catch (error) {
     return {
       kind: 'corrupt',
@@ -30,13 +42,61 @@ export function loadState(): LoadState {
 }
 
 export function persistGoals(goals: Goal[]): { ok: true } | { ok: false; message: string } {
+  return persistCache(goals, emptyMeta())
+}
+
+export function persistCache(goals: Goal[], meta: SyncMeta): { ok: true } | { ok: false; message: string } {
   try {
     const stored = toBackup(goals)
     delete stored.exportedAt
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(stored))
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        ...stored,
+        revision: meta.revision,
+        tombstones: meta.tombstones,
+        activity: meta.activity,
+        base: meta.base,
+      }),
+    )
     return { ok: true }
   } catch {
     return { ok: false, message: saveMessage }
+  }
+}
+
+function readMeta(raw: string): SyncMeta {
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>
+    const revision =
+      typeof parsed.revision === 'number' && Number.isInteger(parsed.revision) && parsed.revision >= 0
+        ? parsed.revision
+        : 0
+    let tombstones: Tombstone[] = []
+    let activity: Activity[] = []
+    let base: HubState | null = null
+    try {
+      if (parsed.tombstones !== undefined) {
+        tombstones = parseHubState({ version: 2, goals: [], tombstones: parsed.tombstones }).tombstones
+      }
+    } catch {
+      tombstones = []
+    }
+    try {
+      if (parsed.activity !== undefined) {
+        activity = parseHubState({ version: 2, goals: [], activity: parsed.activity }).activity
+      }
+    } catch {
+      activity = []
+    }
+    try {
+      if (parsed.base && typeof parsed.base === 'object') base = parseHubState(parsed.base)
+    } catch {
+      base = null
+    }
+    return { revision, tombstones, activity, base }
+  } catch {
+    return emptyMeta()
   }
 }
 

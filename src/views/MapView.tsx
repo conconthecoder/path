@@ -3,6 +3,7 @@ import { hrefFor } from '../routes.ts'
 import { useGoals } from '../goals.tsx'
 import { Link } from '../router.tsx'
 import { StepSketch } from '../components/GoalGraph.tsx'
+import { SourceTag } from '../components/bits.tsx'
 
 export function MapView() {
   const { goals } = useGoals()
@@ -32,6 +33,9 @@ export function MapView() {
                 className="text-[1.25rem] tracking-[-0.03em] hover:text-white"
               >
                 {goal.title}
+                <span className="ml-3 align-middle">
+                  <SourceTag source={goal.source} />
+                </span>
               </Link>
               <div className="mt-4">
                 <StepSketch steps={goal.steps} />
