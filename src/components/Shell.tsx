@@ -6,6 +6,7 @@ import { useGoals } from '../goals.tsx'
 import { hrefFor } from '../routes.ts'
 import { Link, useRoute } from '../router.tsx'
 import { TextButton } from './bits.tsx'
+import { Mark } from './Mark.tsx'
 import { ConfirmDialog } from './ConfirmDialog.tsx'
 import { ExportReminder, InstallHint } from './DeviceHints.tsx'
 
@@ -63,7 +64,11 @@ export function Shell({ children }: { children: ReactNode }) {
       </a>
       <div className="shell">
         <header className="mb-14 flex items-center justify-between gap-6">
-          <Link href={hrefFor({ name: 'home' })} className="text-[15px] font-medium tracking-[-0.02em] text-white">
+          <Link
+            href={hrefFor({ name: 'home' })}
+            className="inline-flex items-center gap-2 text-[15px] font-medium tracking-[-0.02em] text-white"
+          >
+            <Mark className="size-[26px]" />
             Path
           </Link>
           <div className="flex items-center gap-5">
