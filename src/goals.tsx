@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createContext, useContext } from 'react'
+import { isDesktopShell, loadDesktopSync } from './desktop-app.ts'
+import {
+  FILE_UNREADABLE,
+  documentForWrite,
+  interpretFile,
+  planFileOnFocus,
+  planFilePush,
+  planFileWrite,
+} from './file-sync.ts'
 import {
   HubError,
   arrangeGoalSteps,
@@ -28,9 +37,27 @@ import {
   type StepStatus,
 } from './model.ts'
 import { Recovery } from './components/Recovery.tsx'
+import {
+  forgetLinkedFile,
+  loadLinkedFile,
+  localFileSupported,
+  permissionDenied,
+  pickOpenFile,
+  pickSaveFile,
+  readHandleText,
+  reconnectHandle,
+  writeHandleText,
+  type FilePermission,
+  type LinkedHandle,
+} from './local-file.ts'
 import { cleanSettings, loadSettings, saveSettings, type SyncSettings } from './settings.ts'
 import { pullHub, pushHub } from './sync-client.ts'
 import { clearStoredGoals, loadState, persistCache, type SyncMeta } from './storage.ts'
+
+export type FileLink = {
+  name: string
+  permission: FilePermission
+}
 
 export type SyncStatus = 'local' | 'syncing' | 'synced' | 'offline' | 'error'
 
@@ -49,7 +76,14 @@ type Store = {
   syncStatus: SyncStatus
   syncMessage: string | null
   syncSettings: SyncSettings
+  syncFromMac: boolean
   saveSyncSettings: (settings: SyncSettings) => void
+  fileLink: FileLink | null
+  fileNotice: string | null
+  linkNewFile: () => Promise<void>
+  linkExistingFile: () => Promise<void>
+  reconnectFile: () => Promise<void>
+  forgetFile: () => Promise<void>
   addGoal: (input: { title: string; why: string; targetDate: string | null }) => Goal
   updateGoal: (id: string, patch: Partial<Pick<Goal, 'title' | 'why' | 'targetDate' | 'archived'>>) => void
   deleteGoal: (id: string) => void
@@ -88,10 +122,21 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
   const [corrupt, setCorrupt] = useState(initial.kind === 'corrupt' ? initial : null)
   const [saveMessage, setSaveMessage] = useState<string | null>(initial.kind === 'memory' ? initial.message : null)
   const [settings, setSettings] = useState<SyncSettings>(() => loadSettings())
-  const [syncStatus, setSyncStatus] = useState<SyncStatus>(() => (loadSettings().token ? 'syncing' : 'local'))
+  const [syncFromMac, setSyncFromMac] = useState(false)
+  const [desktopReady, setDesktopReady] = useState(() => !isDesktopShell())
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>(() =>
+    isDesktopShell() || loadSettings().token ? 'syncing' : 'local',
+  )
   const [syncMessage, setSyncMessage] = useState<string | null>(null)
+  const [fileLink, setFileLink] = useState<FileLink | null>(null)
+  const [fileNotice, setFileNotice] = useState<string | null>(null)
+  const [fileReady, setFileReady] = useState(false)
   const localRef = useRef(local)
   const settingsRef = useRef(settings)
+  const fileHandle = useRef<LinkedHandle | null>(null)
+  const filePermission = useRef<FilePermission>('prompt')
+  const seenFile = useRef<string | null>(null)
+  const heldFile = useRef<HubState | null>(null)
   const origin = useRef<'load' | 'user' | 'sync'>('load')
   const skipSave = useRef(!(initial.kind === 'ready' && initial.migrated))
   const syncing = useRef(false)
@@ -141,25 +186,45 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
     setLocal(stored)
   }, [])
 
+  const applyHub = useCallback((state: HubState, base: HubState | null) => {
+    const current = localRef.current
+    const unchanged =
+      current.revision === state.revision &&
+      current.base?.revision === state.revision &&
+      sameHubContent(toHub(current), state)
+    if (unchanged) return
+    const stored: Local = {
+      goals: state.goals,
+      revision: state.revision,
+      tombstones: state.tombstones,
+      activity: state.activity,
+      base,
+    }
+    origin.current = 'sync'
+    localRef.current = stored
+    setLocal(stored)
+  }, [])
+
   const runSync = useCallback(async function syncNow() {
-    const active = settingsRef.current
-    if (!active.token) {
-      setSyncStatus('local')
-      setSyncMessage(null)
-      return
-    }
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      setSyncStatus('offline')
-      setSyncMessage(null)
-      return
-    }
     if (syncing.current) {
       queued.current = true
       return
     }
     syncing.current = true
-    setSyncStatus('syncing')
     try {
+      await readLinkedFile()
+      const active = settingsRef.current
+      if (!active.token) {
+        setSyncStatus('local')
+        setSyncMessage(null)
+        return
+      }
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        setSyncStatus('offline')
+        setSyncMessage(null)
+        return
+      }
+      setSyncStatus('syncing')
       for (let attempt = 0; attempt < 4; attempt += 1) {
         const mark = localRef.current
         const pulled = await pullHub(active)
@@ -173,15 +238,24 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
           break
         }
         let merged: HubState
+        let shouldPush = false
         try {
-          merged = mergeHub(toHub(localRef.current), pulled.state, localRef.current.base)
+          const held = heldFile.current
+          if (held) {
+            const plan = planFilePush(documentForWrite(snapshotFrom(mark), held), pulled.state, mark.base)
+            merged = plan.state
+            shouldPush = plan.push
+          } else {
+            merged = mergeHub(toHub(mark), pulled.state, mark.base)
+            shouldPush = !sameHubContent(merged, pulled.state)
+          }
         } catch (error) {
           setSyncStatus('error')
           setSyncMessage(error instanceof Error ? error.message : 'Couldn’t merge with Path.')
           return
         }
         let finalState = pulled.state
-        if (!sameHubContent(merged, pulled.state)) {
+        if (shouldPush) {
           const pushed = await pushHub(active, merged, pulled.state.revision)
           if (!pushed.ok && pushed.conflict) continue
           if (!pushed.ok) {
@@ -195,23 +269,8 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
           queued.current = true
           break
         }
-        const current = localRef.current
-        const unchanged =
-          current.revision === finalState.revision &&
-          current.base?.revision === finalState.revision &&
-          sameHubContent(toHub(current), finalState)
-        if (!unchanged) {
-          const stored: Local = {
-            goals: finalState.goals,
-            revision: finalState.revision,
-            tombstones: finalState.tombstones,
-            activity: finalState.activity,
-            base: finalState,
-          }
-          origin.current = 'sync'
-          localRef.current = stored
-          setLocal(stored)
-        }
+        heldFile.current = null
+        applyHub(finalState, finalState)
         setSyncStatus('synced')
         setSyncMessage(null)
         return
@@ -225,6 +284,95 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
       if (queued.current) {
         queued.current = false
         void syncNow()
+      }
+    }
+  }, [applyHub])
+
+  async function readLinkedFile(): Promise<void> {
+    const handle = fileHandle.current
+    if (!handle || filePermission.current !== 'granted') return
+    let text: string
+    try {
+      text = await readHandleText(handle)
+    } catch (error) {
+      if (permissionDenied(error)) {
+        filePermission.current = 'prompt'
+        setFileLink((link) => (link ? { ...link, permission: 'prompt' } : link))
+        return
+      }
+      setFileNotice(FILE_UNREADABLE)
+      return
+    }
+    if (text === seenFile.current) {
+      setFileReady(true)
+      return
+    }
+    const decision = planFileOnFocus(interpretFile(text), localStamp(localRef.current))
+    if (decision.action === 'notice') {
+      seenFile.current = text
+      setFileNotice(decision.message)
+      return
+    }
+    setFileReady(true)
+    setFileNotice(null)
+    if (decision.action === 'none') {
+      seenFile.current = text
+      return
+    }
+    seenFile.current = text
+    heldFile.current = decision.state
+    const current = localRef.current
+    const stored: Local = {
+      goals: decision.state.goals,
+      revision: current.revision,
+      tombstones: decision.state.tombstones,
+      activity: decision.state.activity,
+      base: current.base,
+    }
+    if (!sameHubContent(toHub(stored), toHub(current))) {
+      origin.current = 'sync'
+      localRef.current = stored
+      setLocal(stored)
+    }
+  }
+
+  const flushFile = useCallback(async () => {
+    const handle = fileHandle.current
+    if (!handle || filePermission.current !== 'granted') return
+    let text: string
+    try {
+      text = await readHandleText(handle)
+    } catch (error) {
+      if (permissionDenied(error)) {
+        filePermission.current = 'prompt'
+        setFileLink((link) => (link ? { ...link, permission: 'prompt' } : link))
+      }
+      return
+    }
+    const parsed = interpretFile(text)
+    if (parsed.kind === 'invalid') {
+      seenFile.current = text
+      setFileNotice(FILE_UNREADABLE)
+      return
+    }
+    const adopted = text === seenFile.current ? heldFile.current : null
+    const next = documentForWrite(snapshotFrom(localRef.current), adopted)
+    const plan = planFileWrite(parsed, next)
+    if (plan.action === 'skip') {
+      setFileNotice(plan.notice)
+      if (plan.notice) seenFile.current = text
+      return
+    }
+    try {
+      await writeHandleText(handle, plan.body)
+      seenFile.current = plan.body
+      const written = interpretFile(plan.body)
+      if (heldFile.current && written.kind === 'state') heldFile.current = written.state
+      setFileNotice(null)
+    } catch (error) {
+      if (permissionDenied(error)) {
+        filePermission.current = 'prompt'
+        setFileLink((link) => (link ? { ...link, permission: 'prompt' } : link))
       }
     }
   }, [])
@@ -253,7 +401,50 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
   }, [local, corrupt, runSync])
 
   useEffect(() => {
-    if (corrupt || !settings.token) return
+    if (!isDesktopShell()) return
+    let cancel = false
+    void loadDesktopSync().then((config) => {
+      if (cancel) return
+      if (config) {
+        const next = cleanSettings(config)
+        settingsRef.current = next
+        setSettings(next)
+        setSyncFromMac(true)
+      }
+      setDesktopReady(true)
+    })
+    return () => {
+      cancel = true
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!localFileSupported()) return
+    let cancel = false
+    void loadLinkedFile().then((loaded) => {
+      if (cancel || !loaded) return
+      fileHandle.current = loaded.handle
+      filePermission.current = loaded.permission
+      setFileLink({ name: loaded.handle.name, permission: loaded.permission })
+    })
+    return () => {
+      cancel = true
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!fileReady || fileLink?.permission !== 'granted') return
+    const timer = window.setTimeout(() => {
+      void flushFile()
+    }, 500)
+    return () => window.clearTimeout(timer)
+  }, [local, fileReady, fileLink, flushFile])
+
+  useEffect(() => {
+    if (corrupt || !desktopReady) return
+    const hasToken = settings.token !== ''
+    const hasFile = fileLink?.permission === 'granted'
+    if (!hasToken && !hasFile) return
     // oxlint-disable-next-line react/set-state-in-effect -- sync talks to the hub, then records the result
     void runSync()
     const kick = () => {
@@ -262,16 +453,16 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
     }
     window.addEventListener('focus', kick)
     document.addEventListener('visibilitychange', kick)
-    window.addEventListener('online', kick)
-    const interval = window.setInterval(() => void runSync(), 30_000)
+    if (hasToken) window.addEventListener('online', kick)
+    const interval = hasToken ? window.setInterval(() => void runSync(), 30_000) : null
     return () => {
       window.removeEventListener('focus', kick)
       document.removeEventListener('visibilitychange', kick)
-      window.removeEventListener('online', kick)
-      window.clearInterval(interval)
+      if (hasToken) window.removeEventListener('online', kick)
+      if (interval !== null) window.clearInterval(interval)
       if (syncTimer.current !== null) window.clearTimeout(syncTimer.current)
     }
-  }, [corrupt, settings.token, settings.apiUrl, runSync])
+  }, [corrupt, desktopReady, settings.token, settings.apiUrl, fileLink?.permission, runSync])
 
   const saveSyncSettings = useCallback((next: SyncSettings) => {
     let cleaned = cleanSettings(next)
@@ -282,6 +473,62 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
     }
     settingsRef.current = cleaned
     setSettings(cleaned)
+  }, [])
+
+  const rememberFile = useCallback((handle: LinkedHandle, permission: FilePermission) => {
+    fileHandle.current = handle
+    filePermission.current = permission
+    seenFile.current = null
+    heldFile.current = null
+    setFileReady(false)
+    setFileNotice(null)
+    setFileLink({ name: handle.name, permission })
+  }, [])
+
+  const linkNewFile = useCallback(async () => {
+    try {
+      const picked = await pickSaveFile()
+      if (!picked) return
+      rememberFile(picked.handle, picked.permission === 'denied' ? 'prompt' : picked.permission)
+    } catch (error) {
+      setFileNotice(error instanceof Error ? error.message : 'Could not link that file.')
+    }
+  }, [rememberFile])
+
+  const linkExistingFile = useCallback(async () => {
+    try {
+      const picked = await pickOpenFile()
+      if (!picked) return
+      rememberFile(picked.handle, picked.permission === 'denied' ? 'prompt' : picked.permission)
+    } catch (error) {
+      setFileNotice(error instanceof Error ? error.message : 'Could not link that file.')
+    }
+  }, [rememberFile])
+
+  const reconnectFile = useCallback(async () => {
+    const handle = fileHandle.current
+    if (!handle) return
+    try {
+      const permission = await reconnectHandle(handle)
+      rememberFile(handle, permission)
+    } catch {
+      setFileNotice('Path could not reopen that file.')
+    }
+  }, [rememberFile])
+
+  const forgetFile = useCallback(async () => {
+    try {
+      await forgetLinkedFile()
+    } catch {
+      // Drop it from this session even if the browser keeps the handle.
+    }
+    fileHandle.current = null
+    filePermission.current = 'prompt'
+    seenFile.current = null
+    heldFile.current = null
+    setFileLink(null)
+    setFileNotice(null)
+    setFileReady(false)
   }, [])
 
   const addGoal = useCallback(
@@ -428,10 +675,17 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
       goals: local.goals,
       activity: local.activity,
       saveMessage,
-      syncStatus: settings.token ? syncStatus : 'local',
+      syncStatus: !desktopReady ? 'syncing' : settings.token ? syncStatus : 'local',
       syncMessage: settings.token ? syncMessage : null,
       syncSettings: settings,
+      syncFromMac,
       saveSyncSettings,
+      fileLink,
+      fileNotice,
+      linkNewFile,
+      linkExistingFile,
+      reconnectFile,
+      forgetFile,
       addGoal,
       updateGoal,
       deleteGoal,
@@ -449,10 +703,18 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
       local.goals,
       local.activity,
       saveMessage,
+      desktopReady,
       syncStatus,
       syncMessage,
       settings,
+      syncFromMac,
       saveSyncSettings,
+      fileLink,
+      fileNotice,
+      linkNewFile,
+      linkExistingFile,
+      reconnectFile,
+      forgetFile,
       addGoal,
       updateGoal,
       deleteGoal,
@@ -478,6 +740,28 @@ function toHub(local: Local): HubState {
     ...emptyHub(),
     revision: local.revision,
     updatedAt: local.activity.at(-1)?.at ?? new Date(0).toISOString(),
+    goals: local.goals,
+    tombstones: local.tombstones,
+    activity: local.activity,
+  }
+}
+
+function localStamp(local: Local): { revision: number; updatedAt: string } {
+  if (local.base && local.base.revision === local.revision) {
+    return { revision: local.revision, updatedAt: local.base.updatedAt }
+  }
+  return {
+    revision: local.revision,
+    updatedAt: local.activity.at(-1)?.at ?? local.base?.updatedAt ?? new Date(0).toISOString(),
+  }
+}
+
+function snapshotFrom(local: Local): HubState {
+  const stamp = localStamp(local)
+  return {
+    ...emptyHub(),
+    revision: stamp.revision,
+    updatedAt: stamp.updatedAt,
     goals: local.goals,
     tombstones: local.tombstones,
     activity: local.activity,

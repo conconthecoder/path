@@ -8,9 +8,10 @@ use serde::{Deserialize, Serialize};
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+#[cfg(target_os = "macos")]
+use tauri::ActivationPolicy;
 use tauri::{
-    ActivationPolicy, AppHandle, Manager, PhysicalPosition, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder,
+    AppHandle, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
@@ -26,11 +27,28 @@ const PROFILE: [u8; 16] = [
 const PANEL_WIDTH: f64 = 420.0;
 const PANEL_HEIGHT: f64 = 680.0;
 
-const INIT_SCRIPT: &str = r#"
-(() => {
+fn init_script(token: Option<&str>) -> String {
+    let sync_line = match token {
+        Some(token) => {
+            let mut literal = serde_json::to_string(&serde_json::json!({
+                "token": token,
+                "apiUrl": SITE,
+            }))
+            .unwrap_or_else(|_| "{}".to_string());
+            literal = literal
+                .replace('\u{2028}', "\\u2028")
+                .replace('\u{2029}', "\\u2029");
+            format!("window.__PATH_SYNC__ = {literal};")
+        }
+        None => String::new(),
+    };
+    format!(
+        r#"
+(() => {{
   if (window.location.hostname !== "path-sage.vercel.app") return;
   window.__PATH_DESKTOP__ = true;
-  document.addEventListener("keydown", (event) => {
+  {sync_line}
+  document.addEventListener("keydown", (event) => {{
     if (event.key !== "Escape" || event.repeat || event.defaultPrevented) return;
     if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
     const busy = document.querySelector(
@@ -41,9 +59,11 @@ const INIT_SCRIPT: &str = r#"
     if (!invoke) return;
     event.preventDefault();
     invoke("hide_window");
-  });
-})();
-"#;
+  }});
+}})();
+"#
+    )
+}
 
 struct MenuUi {
     show_hide: MenuItem<tauri::Wry>,
@@ -73,7 +93,7 @@ fn main() {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
         ))
-        .invoke_handler(tauri::generate_handler![hide_window])
+        .invoke_handler(tauri::generate_handler![hide_window, desktop_config])
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(ActivationPolicy::Accessory);
@@ -103,8 +123,25 @@ fn hide_window(app: AppHandle) {
     hide(&app);
 }
 
+#[derive(Serialize)]
+struct DesktopConfig {
+    token: String,
+    #[serde(rename = "apiUrl")]
+    api_url: String,
+}
+
+#[tauri::command]
+fn desktop_config() -> Option<DesktopConfig> {
+    let token = read_token()?;
+    Some(DesktopConfig {
+        token,
+        api_url: SITE.to_string(),
+    })
+}
+
 fn open_window(app: &tauri::App, always_on_top: bool) -> tauri::Result<WebviewWindow> {
     let url = SITE.parse().expect("site url");
+    let token = read_token();
     let window = WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::External(url))
         .title("Path")
         .inner_size(PANEL_WIDTH, PANEL_HEIGHT)
@@ -118,7 +155,7 @@ fn open_window(app: &tauri::App, always_on_top: bool) -> tauri::Result<WebviewWi
         .theme(Some(tauri::Theme::Dark))
         .background_color(tauri::window::Color(0, 0, 0, 255))
         .user_agent(USER_AGENT)
-        .initialization_script(INIT_SCRIPT)
+        .initialization_script(init_script(token.as_deref()))
         .profile_identifier(PROFILE)
         .build()?;
     Ok(window)
@@ -362,6 +399,18 @@ fn contains(monitor: &tauri::Monitor, x: f64, y: f64) -> bool {
         && y >= pos.y as f64
         && x < pos.x as f64 + size.width as f64
         && y < pos.y as f64 + size.height as f64
+}
+
+fn read_token() -> Option<String> {
+    let home = std::env::var_os("HOME")?;
+    let path = PathBuf::from(home).join(".config").join("path").join("token");
+    let text = std::fs::read_to_string(path).ok()?;
+    let token = text.trim();
+    if token.is_empty() {
+        None
+    } else {
+        Some(token.to_string())
+    }
 }
 
 fn prefs_path(app: &AppHandle) -> Option<PathBuf> {

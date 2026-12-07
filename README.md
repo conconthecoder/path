@@ -28,16 +28,26 @@ Click the menu-bar mark to show or hide a compact window under the menu bar. The
 
 The project is in `desktop/` (Tauri). It is not part of the Vercel build. The Desktop workflow builds a universal (Apple Silicon and Intel) unsigned `.dmg` on a `desktop-v*` tag, such as `desktop-v0.1.0`, and when the workflow is run by hand.
 
+On launch the Mac app reads `~/.config/path/token` (one line, trimmed) and talks to [https://path-sage.vercel.app](https://path-sage.vercel.app), so sync is on without pasting the token. If that file is missing, paste the token in Sync as usual. The menu bar app does not write a local goals file.
+
 ## Sync
 
-The deployed app can share one hub. Open **Sync** in the app and paste `PATH_API_TOKEN` once. Without that token, nothing leaves the browser. With it, this device pulls when you open or focus Path and pushes local edits. Other writers use the HTTP API in [API.md](API.md), or:
+The deployed app can share one hub. Open **Sync** and paste `PATH_API_TOKEN` once, or open a setup link from a device that already has it. The link looks like `https://path-sage.vercel.app/#/settings?key=...`. It contains the token. Opening it saves the key, starts sync, and strips the key from the address bar. Without a token, nothing leaves the browser. With it, this device pulls when you open or focus Path and pushes local edits.
+
+In Chrome or Edge, Sync can also **Link local file**. Path keeps that `path.json` updated and reads it when you come back. A higher revision, or the same revision with a later `updatedAt`, is applied and pushed. Invalid JSON is left alone. Safari cannot link a file. The shape of the file is the hub document in [API.md](API.md).
+
+Other writers use the HTTP API in [API.md](API.md), or:
 
 ```bash
 export PATH_API_URL=https://path-sage.vercel.app
 export PATH_API_TOKEN=...
 node scripts/path-cli.mjs list
+node scripts/path-cli.mjs pull
+node scripts/path-cli.mjs push
 node scripts/path-cli.mjs add-goal --title "Call the clinic" --source agent:t3
 ```
+
+`pull` and `push` use `~/Path/path.json` unless you pass `--file`. The token can also live in `~/.config/path/token`. Link that same path from Chrome if both should share one file.
 
 ## Deploy on Vercel
 

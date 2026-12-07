@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
+  DESKTOP_API_URL,
   DESKTOP_SHORTCUT,
   MAC_APP_RELEASE_URL,
   PATH_DESKTOP_UA_TOKEN,
   desktopHint,
   isMacDesktopBrowser,
   isPathDesktop,
+  syncConfigFrom,
 } from './desktop-app.ts'
 
 const macSafari =
@@ -56,5 +58,18 @@ describe('desktopHint', () => {
   it('names Option-Command-3, not the screenshot shortcut', () => {
     expect(DESKTOP_SHORTCUT).toBe('⌥⌘3')
     expect(DESKTOP_SHORTCUT.includes('⇧')).toBe(false)
+  })
+})
+
+describe('syncConfigFrom', () => {
+  it('reads a trimmed token and defaults the API URL', () => {
+    expect(syncConfigFrom({ token: '  abc  ' })).toEqual({ token: 'abc', apiUrl: DESKTOP_API_URL })
+    expect(syncConfigFrom({ token: 'abc', apiUrl: 'https://example.test/' })).toEqual({
+      token: 'abc',
+      apiUrl: 'https://example.test',
+    })
+    expect(syncConfigFrom({ token: '   ' })).toBeNull()
+    expect(syncConfigFrom(null)).toBeNull()
+    expect(DESKTOP_API_URL).toBe('https://path-sage.vercel.app')
   })
 })

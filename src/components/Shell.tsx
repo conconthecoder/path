@@ -3,7 +3,7 @@ import { markExported } from '../backup-reminder.ts'
 import { DESKTOP_SHORTCUT, useDesktopHint } from '../desktop-app.ts'
 import { readBackup, type Goal } from '../model.ts'
 import { downloadBackup } from '../storage.ts'
-import { useGoals } from '../goals.tsx'
+import { useGoals, type SyncStatus } from '../goals.tsx'
 import { hrefFor } from '../routes.ts'
 import { Link, useRoute } from '../router.tsx'
 import { TextButton } from './bits.tsx'
@@ -12,7 +12,7 @@ import { ConfirmDialog } from './ConfirmDialog.tsx'
 import { ExportReminder, InstallHint } from './DeviceHints.tsx'
 
 export function Shell({ children }: { children: ReactNode }) {
-  const { goals, replaceGoals, saveMessage } = useGoals()
+  const { goals, replaceGoals, saveMessage, syncStatus, fileLink, fileNotice, reconnectFile } = useGoals()
   const { navigate } = useRoute()
   const fileRef = useRef<HTMLInputElement>(null)
   const [pending, setPending] = useState<Goal[] | null>(null)
@@ -74,9 +74,12 @@ export function Shell({ children }: { children: ReactNode }) {
               <Mark className="size-[26px]" />
               Path
             </Link>
-            {desktopHint === 'shortcut' ? (
-              <p className="mt-2 text-[12px] leading-none text-[#6f6f6f]">{DESKTOP_SHORTCUT} to show/hide</p>
-            ) : null}
+            <p className="mt-2 flex items-center gap-3">
+              <SyncIndicator status={syncStatus} />
+              {desktopHint === 'shortcut' ? (
+                <span className="text-[12px] leading-none text-[#6f6f6f]">{DESKTOP_SHORTCUT}</span>
+              ) : null}
+            </p>
           </div>
           <div className="flex items-center gap-5">
             <TextButton type="button" onClick={exportNow}>
@@ -87,6 +90,19 @@ export function Shell({ children }: { children: ReactNode }) {
             </TextButton>
           </div>
         </header>
+        {fileLink && fileLink.permission !== 'granted' ? (
+          <p className="mb-8 text-[13px] leading-relaxed text-[#9a9a9a]">
+            Path needs permission to use {fileLink.name}.{' '}
+            <button type="button" className="text-white hover:text-white/75" onClick={() => void reconnectFile()}>
+              Reconnect file
+            </button>
+          </p>
+        ) : null}
+        {fileNotice ? (
+          <p role="status" className="mb-8 text-[13px] leading-relaxed text-[#6f6f6f]">
+            {fileNotice}
+          </p>
+        ) : null}
         <input
           ref={fileRef}
           type="file"
@@ -112,7 +128,9 @@ export function Shell({ children }: { children: ReactNode }) {
           <ExportReminder goalCount={goals.length} revision={exportRevision} onExport={exportNow} />
         )}
         <InstallHint />
-        <main id="content">{children}</main>
+        <main id="content" tabIndex={-1}>
+          {children}
+        </main>
       </div>
       <ConfirmDialog
         open={pending !== null}
@@ -147,4 +165,31 @@ export function Shell({ children }: { children: ReactNode }) {
 
 function goalCount(count: number): string {
   return `${count} ${count === 1 ? 'goal' : 'goals'}`
+}
+
+function SyncIndicator({ status }: { status: SyncStatus }) {
+  const label =
+    status === 'synced'
+      ? 'Synced'
+      : status === 'syncing'
+        ? 'Syncing'
+        : status === 'offline'
+          ? 'Offline'
+          : status === 'error'
+            ? 'Not synced'
+            : 'Not connected'
+  const dot =
+    status === 'synced'
+      ? 'bg-white'
+      : status === 'syncing'
+        ? 'animate-pulse bg-white/80'
+        : status === 'local'
+          ? 'border border-[#6f6f6f]'
+          : 'bg-[#3a3a3a]'
+  return (
+    <span role="status" aria-live="polite" className="inline-flex items-center gap-1.5 text-[12px] leading-none text-[#6f6f6f]">
+      <span aria-hidden className={`size-1.5 rounded-full ${dot}`} />
+      {label}
+    </span>
+  )
 }
