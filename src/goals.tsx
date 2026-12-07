@@ -13,16 +13,21 @@ import {
   HubError,
   arrangeGoalSteps,
   deleteGoal as removeGoal,
+  deletePayout as removePayout,
   deleteStep as removeStep,
+  deleteTodo as removeTodo,
   emptyHub,
   importGoals,
   mergeHub,
   placeGoalSteps,
+  promoteTodo,
   reorderGoalSteps,
   sameHubContent,
   setNowBoard,
   upsertGoal,
+  upsertPayout,
   upsertStep,
+  upsertTodo,
   type Activity,
   type HubState,
 } from './hub.ts'
@@ -38,7 +43,11 @@ import {
   withoutDependency,
   type Goal,
   type NowBoard,
+  type Payout,
+  type PayoutKind,
+  type PayoutStatus,
   type StepStatus,
+  type Todo,
 } from './model.ts'
 import { Recovery } from './components/Recovery.tsx'
 import {
@@ -68,6 +77,8 @@ export type SyncStatus = 'local' | 'syncing' | 'synced' | 'offline' | 'error'
 type Local = {
   goals: Goal[]
   now: NowBoard
+  todos: Todo[]
+  payouts: Payout[]
   revision: number
   tombstones: SyncMeta['tombstones']
   activity: Activity[]
@@ -77,6 +88,9 @@ type Local = {
 type Store = {
   goals: Goal[]
   now: NowBoard
+  todos: Todo[]
+  payouts: Payout[]
+  revision: number
   activity: Activity[]
   saveMessage: string | null
   syncStatus: SyncStatus
@@ -105,7 +119,21 @@ type Store = {
   arrangeSteps: (goalId: string) => void
   deleteStep: (goalId: string, stepId: string) => void
   moveStep: (goalId: string, from: number, to: number) => void
-  replaceGoals: (goals: Goal[], board?: NowBoard) => void
+  replaceGoals: (goals: Goal[], board?: NowBoard, lists?: { todos?: Todo[]; payouts?: Payout[] }) => void
+  addTodo: (title: string) => void
+  setTodoDone: (id: string, done: boolean) => void
+  deleteTodo: (id: string) => void
+  promoteTodo: (id: string, goalId: string) => void
+  savePayout: (input: {
+    id?: string
+    title: string
+    amountCents: number
+    date: string
+    status: PayoutStatus
+    kind: PayoutKind
+  }) => void
+  deletePayout: (id: string) => void
+  adoptHub: (state: HubState) => void
 }
 
 const GoalsContext = createContext<Store | null>(null)
@@ -120,10 +148,12 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
   const [initial] = useState(loadState)
   const [local, setLocal] = useState<Local>(() =>
     initial.kind === 'corrupt'
-      ? { goals: [], now: emptyNow(), revision: 0, tombstones: [], activity: [], base: null }
+      ? { goals: [], now: emptyNow(), todos: [], payouts: [], revision: 0, tombstones: [], activity: [], base: null }
       : {
           goals: initial.goals,
           now: initial.now,
+          todos: initial.todos,
+          payouts: initial.payouts,
           revision: initial.meta.revision,
           tombstones: initial.meta.tombstones,
           activity: initial.meta.activity,
@@ -165,7 +195,7 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
     } catch {
       // If storage is blocked, continue in memory.
     }
-    const cleared: Local = { goals: [], now: emptyNow(), revision: 0, tombstones: [], activity: [], base: null }
+    const cleared: Local = { goals: [], now: emptyNow(), todos: [], payouts: [], revision: 0, tombstones: [], activity: [], base: null }
     origin.current = 'load'
     localRef.current = cleared
     setCorrupt(null)
@@ -188,6 +218,8 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
     const stored: Local = {
       goals: next.goals,
       now: next.now,
+      todos: next.todos,
+      payouts: next.payouts,
       revision: current.revision,
       tombstones: next.tombstones,
       activity: next.activity,
@@ -208,6 +240,8 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
     const stored: Local = {
       goals: state.goals,
       now: state.now,
+      todos: state.todos,
+      payouts: state.payouts,
       revision: state.revision,
       tombstones: state.tombstones,
       activity: state.activity,
@@ -341,6 +375,8 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
         decision.state.now.updatedAt > current.now.updatedAt ? decision.state.now : current.now,
         decision.state.goals,
       ),
+      todos: decision.state.todos,
+      payouts: decision.state.payouts,
       revision: current.revision,
       tombstones: decision.state.tombstones,
       activity: decision.state.activity,
@@ -400,12 +436,17 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
       skipSave.current = false
       return
     }
-    const result = persistCache(local.goals, local.now, {
-      revision: local.revision,
-      tombstones: local.tombstones,
-      activity: local.activity,
-      base: local.base,
-    })
+    const result = persistCache(
+      local.goals,
+      local.now,
+      {
+        revision: local.revision,
+        tombstones: local.tombstones,
+        activity: local.activity,
+        base: local.base,
+      },
+      { todos: local.todos, payouts: local.payouts },
+    )
     setSaveMessage(result.ok ? null : result.message)
     if (origin.current === 'user') {
       origin.current = 'load'
@@ -688,8 +729,50 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
   )
 
   const replaceGoals = useCallback(
-    (next: Goal[], board?: NowBoard) => {
-      commit((state) => importGoals(state, next, 'app', new Date(), board), false)
+    (next: Goal[], board?: NowBoard, lists?: { todos?: Todo[]; payouts?: Payout[] }) => {
+      commit((state) => importGoals(state, next, 'app', new Date(), board, lists), false)
+    },
+    [commit],
+  )
+
+  const addTodo = useCallback(
+    (title: string) => {
+      commit((state) => upsertTodo(state, { title, source: 'app' }, 'app'), true)
+    },
+    [commit],
+  )
+
+  const setTodoDone = useCallback(
+    (id: string, done: boolean) => {
+      commit((state) => upsertTodo(state, { id, done }, 'app'), false)
+    },
+    [commit],
+  )
+
+  const deleteTodoItem = useCallback(
+    (id: string) => {
+      commit((state) => removeTodo(state, id, 'app'), false)
+    },
+    [commit],
+  )
+
+  const promoteTodoItem = useCallback(
+    (id: string, goalId: string) => {
+      commit((state) => promoteTodo(state, id, goalId, 'app'), true)
+    },
+    [commit],
+  )
+
+  const savePayout = useCallback(
+    (input: { id?: string; title: string; amountCents: number; date: string; status: PayoutStatus; kind: PayoutKind }) => {
+      commit((state) => upsertPayout(state, { ...input, source: 'app' }, 'app'), true)
+    },
+    [commit],
+  )
+
+  const deletePayoutItem = useCallback(
+    (id: string) => {
+      commit((state) => removePayout(state, id, 'app'), false)
     },
     [commit],
   )
@@ -698,6 +781,9 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
     () => ({
       goals: local.goals,
       now: local.now,
+      todos: local.todos,
+      payouts: local.payouts,
+      revision: local.revision,
       activity: local.activity,
       saveMessage,
       syncStatus: !desktopReady ? 'syncing' : settings.token ? syncStatus : 'local',
@@ -724,10 +810,20 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
       deleteStep,
       moveStep,
       replaceGoals,
+      addTodo,
+      setTodoDone,
+      deleteTodo: deleteTodoItem,
+      promoteTodo: promoteTodoItem,
+      savePayout,
+      deletePayout: deletePayoutItem,
+      adoptHub: (state) => applyHub(state, state),
     }),
     [
       local.goals,
       local.now,
+      local.todos,
+      local.payouts,
+      local.revision,
       local.activity,
       saveMessage,
       desktopReady,
@@ -755,6 +851,13 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
       deleteStep,
       moveStep,
       replaceGoals,
+      addTodo,
+      setTodoDone,
+      deleteTodoItem,
+      promoteTodoItem,
+      savePayout,
+      deletePayoutItem,
+      applyHub,
     ],
   )
 
@@ -770,6 +873,8 @@ function toHub(local: Local): HubState {
     updatedAt: local.activity.at(-1)?.at ?? new Date(0).toISOString(),
     goals: local.goals,
     now: local.now,
+    todos: local.todos,
+    payouts: local.payouts,
     tombstones: local.tombstones,
     activity: local.activity,
   }
@@ -793,6 +898,8 @@ function snapshotFrom(local: Local): HubState {
     updatedAt: stamp.updatedAt,
     goals: local.goals,
     now: local.now,
+    todos: local.todos,
+    payouts: local.payouts,
     tombstones: local.tombstones,
     activity: local.activity,
   }

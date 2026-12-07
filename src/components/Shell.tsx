@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { markExported } from '../backup-reminder.ts'
 import { DESKTOP_SHORTCUT, useDesktopHint } from '../desktop-app.ts'
-import { readBackup, type Goal, type NowBoard } from '../model.ts'
+import { readBackup, type Goal, type NowBoard, type Payout, type Todo } from '../model.ts'
 import { downloadBackup } from '../storage.ts'
 import { useGoals, type SyncStatus } from '../goals.tsx'
 import { hrefFor } from '../routes.ts'
@@ -13,10 +13,10 @@ import { ConfirmDialog } from './ConfirmDialog.tsx'
 import { ExportReminder, InstallHint } from './DeviceHints.tsx'
 
 export function Shell({ children }: { children: ReactNode }) {
-  const { goals, now, replaceGoals, saveMessage, syncStatus, fileLink, fileNotice, reconnectFile } = useGoals()
+  const { goals, now, todos, payouts, replaceGoals, saveMessage, syncStatus, fileLink, fileNotice, reconnectFile } = useGoals()
   const { route, navigate } = useRoute()
   const fileRef = useRef<HTMLInputElement>(null)
-  const [pending, setPending] = useState<{ goals: Goal[]; now: NowBoard } | null>(null)
+  const [pending, setPending] = useState<{ goals: Goal[]; now: NowBoard; todos: Todo[]; payouts: Payout[] } | null>(null)
   const [importError, setImportError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [exportRevision, setExportRevision] = useState(0)
@@ -29,7 +29,7 @@ export function Shell({ children }: { children: ReactNode }) {
   }, [notice])
 
   function exportNow() {
-    downloadBackup(goals, now)
+    downloadBackup(goals, now, { todos, payouts })
     try {
       markExported(localStorage, Date.now())
     } catch {
@@ -38,8 +38,8 @@ export function Shell({ children }: { children: ReactNode }) {
     setExportRevision((value) => value + 1)
   }
 
-  function finishImport(incoming: Goal[], board: NowBoard) {
-    replaceGoals(incoming, board)
+  function finishImport(incoming: Goal[], board: NowBoard, lists: { todos: Todo[]; payouts: Payout[] }) {
+    replaceGoals(incoming, board, lists)
     setPending(null)
     setNotice(`Imported ${goalCount(incoming.length)}.`)
     navigate(hrefFor({ name: 'goals' }))
@@ -51,7 +51,7 @@ export function Shell({ children }: { children: ReactNode }) {
       .then((text) => {
         try {
           const incoming = readBackup(text)
-          if (goals.length === 0) finishImport(incoming.goals, incoming.now)
+          if (goals.length === 0) finishImport(incoming.goals, incoming.now, { todos: incoming.todos, payouts: incoming.payouts })
           else setPending(incoming)
         } catch (error) {
           setImportError(error instanceof Error ? error.message : 'That file could not be read.')
@@ -142,7 +142,7 @@ export function Shell({ children }: { children: ReactNode }) {
         title="Replace goals on this device"
         description={
           pending
-            ? `This will replace ${goalCount(goals.length)} on this device with ${goalCount(pending.goals.length)} from the file. Export a backup first if you want to keep what’s here.`
+            ? `This will replace ${goalCount(goals.length)} on this device with ${goalCount(pending.goals.length)} from the file, along with its to-dos and payouts. Export a backup first if you want to keep what’s here.`
             : ''
         }
         confirmLabel="Replace"
@@ -150,7 +150,7 @@ export function Shell({ children }: { children: ReactNode }) {
           if (!open) setPending(null)
         }}
         onConfirm={() => {
-          if (pending) finishImport(pending.goals, pending.now)
+          if (pending) finishImport(pending.goals, pending.now, { todos: pending.todos, payouts: pending.payouts })
         }}
       />
       <ConfirmDialog

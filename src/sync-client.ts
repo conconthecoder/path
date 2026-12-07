@@ -52,6 +52,26 @@ export async function pushHub(settings: SyncSettings, state: HubState, revision:
   }
 }
 
+export async function authedJson(
+  settings: SyncSettings,
+  path: string,
+  init: { method?: string; body?: unknown; match?: number } = {},
+): Promise<{ status: number; body: unknown }> {
+  const response = await fetch(hubUrl(settings.apiUrl, path), {
+    method: init.method ?? 'GET',
+    credentials: 'omit',
+    headers: {
+      ...authHeaders(settings),
+      ...(init.body !== undefined ? { 'content-type': 'application/json' } : {}),
+      ...(init.match !== undefined ? { 'if-match': `"${init.match}"` } : {}),
+    },
+    body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    signal: AbortSignal.timeout(20_000),
+  })
+  const body = await readBody(response)
+  return { status: response.status, body }
+}
+
 function authHeaders(settings: SyncSettings): HeadersInit {
   return { authorization: `Bearer ${settings.token}` }
 }

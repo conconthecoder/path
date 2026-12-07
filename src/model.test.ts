@@ -44,6 +44,7 @@ function goal(partial: Partial<Goal> & Pick<Goal, 'id' | 'title'>): Goal {
     category: '',
     priority: 'none',
     nature: null,
+    area: null,
     steps: [],
     archived: false,
     createdAt: '2026-11-30T00:00:00.000Z',
@@ -143,7 +144,7 @@ describe('parseBackup', () => {
 
   it('rejects a file that is not a backup', () => {
     expect(() => parseBackup(null)).toThrow(/isn’t a Path backup/)
-    expect(() => parseBackup({ app: 'path', version: 4, goals: [] })).toThrow(/different version/)
+    expect(() => parseBackup({ app: 'path', version: 5, goals: [] })).toThrow(/different version/)
     expect(() => parseBackup({ app: 'other', version: 1, goals: [] })).toThrow(/isn’t a Path backup/)
     expect(() => readBackup('{')).toThrow(/isn’t a Path backup/)
   })
@@ -248,7 +249,7 @@ describe('parseBackup', () => {
     })
     expect(goals[0]?.steps[1]).toMatchObject({ status: 'not-started', dependsOn: ['a'], source: 'app' })
     expect(goals[0]).toMatchObject({ source: 'app', updatedBy: 'app', category: '', priority: 'none', nature: null })
-    expect(toBackup(goals).version).toBe(3)
+    expect(toBackup(goals).version).toBe(4)
   })
 
   it('migrates older backups with empty tags and an empty Now board', () => {
@@ -295,6 +296,19 @@ describe('parseBackup', () => {
     })
     expect(unknown.goals[0]?.priority).toBe('none')
     expect(unknown.goals[0]?.nature).toBeNull()
+    expect(unknown.goals[0]?.area).toBeNull()
+    expect(unknown.todos).toEqual([])
+    expect(unknown.payouts).toEqual([])
+
+    const withLists = parseDocument({
+      app: 'path',
+      version: 4,
+      goals: [],
+      todos: [{ id: 't', title: 'Milk', done: false }],
+      payouts: [{ id: 'p', title: 'Nike', amountCents: 150000, date: '2026-12-20', kind: 'brand', status: 'expected' }],
+    })
+    expect(withLists.todos[0]).toMatchObject({ title: 'Milk', done: false, source: 'app' })
+    expect(withLists.payouts[0]).toMatchObject({ title: 'Nike', amountCents: 150000, kind: 'brand' })
   })
 })
 
