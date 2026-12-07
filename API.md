@@ -63,6 +63,9 @@ Goal:
   "title": "Ship the clinic flow",
   "why": "so the week has an end",
   "targetDate": "2026-12-20",
+  "category": "clinic",
+  "priority": "high",
+  "nature": "practical",
   "archived": false,
   "createdAt": "2026-12-01T00:00:00.000Z",
   "source": "mark",
@@ -102,7 +105,20 @@ curl -sS "$PATH_API_URL/api/state" \
   -H "Authorization: Bearer $PATH_API_TOKEN"
 ```
 
-Returns `{ app, version, revision, updatedAt, goals, tombstones, activity }`. `version` is `2`, the same backup version the app already writes. Older backups with no `source` load as `app`.
+Returns `{ app, version, revision, updatedAt, goals, now, tombstones, activity }`. `version` is `3`. Versions `1` and `2` still load. Goals missing `category` or `priority` become `""` and `"none"`. A missing `nature` stays unset (`null`). A missing `now` board is empty: one primary slot (`null`) and no secondary step ids.
+
+`now` is the focused board:
+
+```json
+{
+  "primary": "step-id",
+  "secondary": ["another-step-id"],
+  "updatedAt": "2026-12-01T00:00:00.000Z",
+  "updatedBy": "app"
+}
+```
+
+`primary` is one step id or `null`. `secondary` holds at most three step ids. A step is in one slot. Done steps, steps on archived goals, and unknown ids are dropped. The newer `updatedAt` wins when two copies merge. The app writes this board with `PUT /api/state`.
 
 ### Replace state
 
@@ -118,13 +134,13 @@ curl -sS -X PUT "$PATH_API_URL/api/state" \
 
 ### Upsert a goal
 
-Creates when `id` is new. Updates title, why, target date, or archived when `id` already exists. Omit `id` to let Path choose one.
+Creates when `id` is new. Updates title, why, target date, category, priority, nature, or archived when `id` already exists. Omit `id` to let Path choose one. `category` is free text, trimmed to 40 characters. `priority` is `high`, `medium`, `low`, or `none`. `nature` is `practical`, `abstract`, or `null`.
 
 ```bash
 curl -sS -X POST "$PATH_API_URL/api/goals" \
   -H "Authorization: Bearer $PATH_API_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"title":"Ship the clinic flow","why":"so the week has an end","targetDate":"2026-12-20","source":"mark"}'
+  -d '{"title":"Ship the clinic flow","why":"so the week has an end","targetDate":"2026-12-20","category":"clinic","priority":"high","nature":"practical","source":"mark"}'
 ```
 
 ```json
@@ -240,16 +256,22 @@ The file is the hub document from `GET /api/state`:
 ```json
 {
   "app": "path",
-  "version": 2,
+  "version": 3,
   "revision": 3,
   "updatedAt": "2026-12-01T00:00:00.000Z",
   "goals": [],
+  "now": {
+    "primary": null,
+    "secondary": [],
+    "updatedAt": "1970-01-01T00:00:00.000Z",
+    "updatedBy": ""
+  },
   "tombstones": [],
   "activity": []
 }
 ```
 
-`version` is `2`, the same backup version the app already writes. `revision` is the hub revision the file was written from. `updatedAt` is the hub time. Goals and steps use the shapes above.
+`version` is `3`, the same backup version the app already writes. Versions `1` and `2` still load. `revision` is the hub revision the file was written from. `updatedAt` is the hub time. Goals, the `now` board, and steps use the shapes above. A file that omits `now` does not clear a newer board already on this device.
 
 In Chrome or Edge, including a Chrome app in the Dock, open Sync and choose **Link local file** (or **Choose existing**). The suggested name is `path.json`. The browser stores the file handle in this profile. Path writes the file about half a second after a change. When the window opens or comes back to the front, Path reads it. A higher `revision`, or the same revision with a later `updatedAt`, replaces this browser’s copy and is pushed to the hub. Invalid JSON is left untouched, and Path shows a short notice. If the browser asks again, use **Reconnect file**. Safari cannot link a file this way.
 

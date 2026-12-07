@@ -10,13 +10,14 @@ import {
   parseHubState,
   replaceHub,
   setGoalArchived,
+  setNowBoard,
   setStepStatus,
   upsertGoal,
   upsertStep,
   type BlobStore,
   type HubState,
 } from './hub.ts'
-import { LIMITS, type Goal, type Step } from './model.ts'
+import { LIMITS, emptyNow, type Goal, type Step } from './model.ts'
 
 const at = (day: string) => new Date(`2026-12-${day}T00:00:00.000Z`)
 
@@ -38,6 +39,9 @@ function goal(partial: Partial<Goal> & Pick<Goal, 'id' | 'title'>): Goal {
   return {
     why: '',
     targetDate: null,
+    category: '',
+    priority: 'none',
+    nature: null,
     steps: [],
     archived: false,
     createdAt: '2026-12-01T00:00:00.000Z',
@@ -135,7 +139,9 @@ describe('hub writes', () => {
       version: 2,
       goals: [{ id: 'g', title: 'Run', steps: [] }],
     })
-    expect(parsed.goals[0]).toMatchObject({ source: 'app', updatedBy: 'app' })
+    expect(parsed.goals[0]).toMatchObject({ source: 'app', updatedBy: 'app', category: '', priority: 'none', nature: null })
+    expect(parsed.now).toMatchObject({ primary: null, secondary: [] })
+    expect(parsed.version).toBe(3)
     const replaced = replaceHub(parsed, { ...parsed, goals: parsed.goals }, at('02'))
     expect(replaced.revision).toBe(parsed.revision)
     const changed = replaceHub(parsed, { ...parsed, goals: [{ ...parsed.goals[0]!, title: 'Walk' }] }, at('03'))
@@ -334,5 +340,33 @@ describe('commit', () => {
     const result = await commit(store, 2, (current) => upsertGoal(current, { id: 'g', title: 'Run' }, 'app', at('03')))
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.conflict).toBe(true)
+  })
+
+  it('stores one primary and three secondary steps, then clears a finished one', () => {
+    let state = upsertGoal(
+      emptyHub(),
+      { id: 'g', title: 'Run', category: ' Health ', priority: 'high', nature: 'abstract' },
+      'app',
+      at('01'),
+    )
+    expect(state.goals[0]).toMatchObject({ category: 'Health', priority: 'high', nature: 'abstract' })
+    for (const id of ['a', 'b', 'c', 'd', 'e']) {
+      state = upsertStep(state, { goalId: 'g', id, title: id }, 'app', at('01'))
+    }
+    state = setNowBoard(
+      state,
+      { ...emptyNow(), primary: 'a', secondary: ['b', 'c', 'd', 'e', 'b'] },
+      'app',
+      at('02'),
+    )
+    expect(state.now.primary).toBe('a')
+    expect(state.now.secondary).toEqual(['b', 'c', 'd'])
+    state = setStepStatus(state, 'g', 'a', 'done', 'app', at('03'))
+    expect(state.now.primary).toBeNull()
+    expect(state.now.secondary).toEqual(['b', 'c', 'd'])
+    const older = { ...state, now: { ...state.now, primary: 'b', updatedAt: '2026-12-02T00:00:00.000Z' } }
+    const newer = { ...state, now: { ...state.now, primary: 'c', updatedAt: '2026-12-06T00:00:00.000Z' } }
+    expect(mergeHub(older, newer, state).now.primary).toBe('c')
+    expect(mergeHub(newer, older, state).now.primary).toBe('c')
   })
 })

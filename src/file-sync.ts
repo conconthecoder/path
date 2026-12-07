@@ -10,6 +10,7 @@ export function formatHubFile(state: HubState): string {
     revision: state.revision,
     updatedAt: state.updatedAt,
     goals: state.goals,
+    now: state.now,
     tombstones: state.tombstones,
     activity: state.activity,
   }

@@ -1,21 +1,22 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { markExported } from '../backup-reminder.ts'
 import { DESKTOP_SHORTCUT, useDesktopHint } from '../desktop-app.ts'
-import { readBackup, type Goal } from '../model.ts'
+import { readBackup, type Goal, type NowBoard } from '../model.ts'
 import { downloadBackup } from '../storage.ts'
 import { useGoals, type SyncStatus } from '../goals.tsx'
 import { hrefFor } from '../routes.ts'
 import { Link, useRoute } from '../router.tsx'
+import { PrimaryNav, SecondaryNav } from './PrimaryNav.tsx'
 import { TextButton } from './bits.tsx'
 import { Mark } from './Mark.tsx'
 import { ConfirmDialog } from './ConfirmDialog.tsx'
 import { ExportReminder, InstallHint } from './DeviceHints.tsx'
 
 export function Shell({ children }: { children: ReactNode }) {
-  const { goals, replaceGoals, saveMessage, syncStatus, fileLink, fileNotice, reconnectFile } = useGoals()
-  const { navigate } = useRoute()
+  const { goals, now, replaceGoals, saveMessage, syncStatus, fileLink, fileNotice, reconnectFile } = useGoals()
+  const { route, navigate } = useRoute()
   const fileRef = useRef<HTMLInputElement>(null)
-  const [pending, setPending] = useState<Goal[] | null>(null)
+  const [pending, setPending] = useState<{ goals: Goal[]; now: NowBoard } | null>(null)
   const [importError, setImportError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [exportRevision, setExportRevision] = useState(0)
@@ -28,7 +29,7 @@ export function Shell({ children }: { children: ReactNode }) {
   }, [notice])
 
   function exportNow() {
-    downloadBackup(goals)
+    downloadBackup(goals, now)
     try {
       markExported(localStorage, Date.now())
     } catch {
@@ -37,11 +38,11 @@ export function Shell({ children }: { children: ReactNode }) {
     setExportRevision((value) => value + 1)
   }
 
-  function finishImport(incoming: Goal[]) {
-    replaceGoals(incoming)
+  function finishImport(incoming: Goal[], board: NowBoard) {
+    replaceGoals(incoming, board)
     setPending(null)
     setNotice(`Imported ${goalCount(incoming.length)}.`)
-    navigate(hrefFor({ name: 'home' }))
+    navigate(hrefFor({ name: 'goals' }))
   }
 
   function onFile(file: File) {
@@ -50,7 +51,7 @@ export function Shell({ children }: { children: ReactNode }) {
       .then((text) => {
         try {
           const incoming = readBackup(text)
-          if (goals.length === 0) finishImport(incoming)
+          if (goals.length === 0) finishImport(incoming.goals, incoming.now)
           else setPending(incoming)
         } catch (error) {
           setImportError(error instanceof Error ? error.message : 'That file could not be read.')
@@ -64,11 +65,11 @@ export function Shell({ children }: { children: ReactNode }) {
       <a className="skip" href="#content">
         Skip to content
       </a>
-      <div className="shell">
-        <header className="mb-14 flex items-start justify-between gap-6">
+      <div className={route.name === 'graph' ? 'shell shell-wide' : 'shell'}>
+        <header className="mb-10 flex items-start justify-between gap-6">
           <div className="min-w-0">
             <Link
-              href={hrefFor({ name: 'home' })}
+              href={hrefFor({ name: 'now' })}
               className="inline-flex items-center gap-2 text-[15px] font-medium tracking-[-0.02em] text-white"
             >
               <Mark className="size-[26px]" />
@@ -103,6 +104,10 @@ export function Shell({ children }: { children: ReactNode }) {
             {fileNotice}
           </p>
         ) : null}
+        <div className="mb-12 flex flex-wrap items-end justify-between gap-x-8 gap-y-5">
+          <PrimaryNav />
+          <SecondaryNav />
+        </div>
         <input
           ref={fileRef}
           type="file"
@@ -137,7 +142,7 @@ export function Shell({ children }: { children: ReactNode }) {
         title="Replace goals on this device"
         description={
           pending
-            ? `This will replace ${goalCount(goals.length)} on this device with ${goalCount(pending.length)} from the file. Export a backup first if you want to keep what’s here.`
+            ? `This will replace ${goalCount(goals.length)} on this device with ${goalCount(pending.goals.length)} from the file. Export a backup first if you want to keep what’s here.`
             : ''
         }
         confirmLabel="Replace"
@@ -145,7 +150,7 @@ export function Shell({ children }: { children: ReactNode }) {
           if (!open) setPending(null)
         }}
         onConfirm={() => {
-          if (pending) finishImport(pending)
+          if (pending) finishImport(pending.goals, pending.now)
         }}
       />
       <ConfirmDialog

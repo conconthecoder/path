@@ -1,76 +1,161 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { useGoals, type SyncStatus } from '../goals.tsx'
+import { goalCategories, type Nature, type Priority } from '../model.ts'
 import { GoalCard } from '../components/GoalCard.tsx'
 import { GoalComposer } from '../components/GoalComposer.tsx'
-import { Link } from '../router.tsx'
-import { hrefFor } from '../routes.ts'
+import { TextButton } from '../components/bits.tsx'
 import { groupBySource } from '../sources.ts'
 
-export function HomeView() {
+const PRIORITY_FILTERS: { id: Priority; label: string }[] = [
+  { id: 'high', label: 'High' },
+  { id: 'medium', label: 'Medium' },
+  { id: 'low', label: 'Low' },
+  { id: 'none', label: 'None' },
+]
+
+const NATURE_FILTERS: { id: Nature | 'unset'; label: string }[] = [
+  { id: 'practical', label: 'Practical' },
+  { id: 'abstract', label: 'Abstract' },
+  { id: 'unset', label: 'Unset' },
+]
+
+export function GoalsView() {
   const { goals, syncStatus, syncMessage, syncSettings } = useGoals()
+  const [category, setCategory] = useState<string | null>(null)
+  const [priority, setPriority] = useState<Priority | null>(null)
+  const [nature, setNature] = useState<Nature | 'unset' | null>(null)
   const active = goals.filter((goal) => !goal.archived)
-  const archived = goals.length - active.length
-  const sections = groupBySource(active)
+  const categories = goalCategories(active)
+  const hasBlank = active.some((goal) => goal.category.trim() === '')
+  const filtering = category !== null || priority !== null || nature !== null
+  const shown = active.filter((goal) => {
+    if (category !== null && goal.category.trim() !== category) return false
+    if (priority !== null && goal.priority !== priority) return false
+    if (nature === 'unset' && goal.nature !== null) return false
+    if ((nature === 'practical' || nature === 'abstract') && goal.nature !== nature) return false
+    return true
+  })
+  const sections = groupBySource(shown)
 
   useEffect(() => {
-    document.title = 'Path'
+    document.title = 'Goals · Path'
   }, [])
 
+  function clearFilters() {
+    setCategory(null)
+    setPriority(null)
+    setNature(null)
+  }
+
   return (
-    <div>
-      <h1 className="sr-only">Goals</h1>
+    <div data-testid="goals-view">
+      <h1 className="text-[1.75rem] font-medium tracking-[-0.03em]">Goals</h1>
+      <p className="mt-3 text-[15px] text-[#9a9a9a]">Category, priority, and nature. Combine any of them.</p>
       {active.length === 0 ? (
-        <div className="max-w-sm">
-          <p className="text-[1.75rem] font-medium tracking-[-0.03em]">
-            {archived > 0 ? 'Nothing current' : 'No goals yet'}
-          </p>
-          <p className="mt-4 text-[15px] leading-relaxed text-[#9a9a9a]">
-            {archived > 0
+        <div className="mt-12 max-w-sm">
+          <p className="text-[1.25rem] text-white">{goals.length > 0 ? 'Nothing current' : 'No goals yet'}</p>
+          <p className="mt-3 text-[15px] leading-relaxed text-[#9a9a9a]">
+            {goals.length > 0
               ? 'Archived goals are set aside. A new one starts here.'
               : 'Name a place you want to get to. The steps are how you get there.'}
           </p>
         </div>
       ) : (
-        <div className="grid gap-20">
-          {sections.map((section) => (
-            <section key={section.section.id}>
-              <h2 className="mb-8 text-[13px] text-[#6f6f6f]">{section.section.label}</h2>
-              <ul className="grid gap-16">
-                {section.items.map((goal) => (
-                  <li key={goal.id}>
-                    <GoalCard goal={goal} />
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ))}
-        </div>
+        <>
+          <div className="mt-10 grid gap-6">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2" role="group" aria-label="Category">
+              <FilterChip selected={category === null} onClick={() => setCategory(null)}>
+                All
+              </FilterChip>
+              {categories.map((name) => (
+                <FilterChip key={name} selected={category === name} onClick={() => setCategory(name)}>
+                  {name}
+                </FilterChip>
+              ))}
+              {hasBlank ? (
+                <FilterChip selected={category === ''} onClick={() => setCategory('')}>
+                  Uncategorized
+                </FilterChip>
+              ) : null}
+            </div>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2" role="group" aria-label="Priority">
+              <FilterChip selected={priority === null} onClick={() => setPriority(null)}>
+                Any priority
+              </FilterChip>
+              {PRIORITY_FILTERS.map((item) => (
+                <FilterChip key={item.id} selected={priority === item.id} onClick={() => setPriority(item.id)}>
+                  {item.label}
+                </FilterChip>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2" role="group" aria-label="Nature">
+              <FilterChip selected={nature === null} onClick={() => setNature(null)}>
+                Any nature
+              </FilterChip>
+              {NATURE_FILTERS.map((item) => (
+                <FilterChip key={item.id} selected={nature === item.id} onClick={() => setNature(item.id)}>
+                  {item.label}
+                </FilterChip>
+              ))}
+              {filtering ? (
+                <TextButton type="button" className="h-9" onClick={clearFilters}>
+                  Clear
+                </TextButton>
+              ) : null}
+            </div>
+          </div>
+          {shown.length === 0 ? (
+            <div className="mt-12">
+              <p className="text-[15px] text-[#9a9a9a]">Nothing matches these filters.</p>
+              <TextButton type="button" className="mt-2 text-white" onClick={clearFilters}>
+                Clear filters
+              </TextButton>
+            </div>
+          ) : (
+            <div className="mt-14 grid gap-20">
+              {sections.map((section) => (
+                <section key={section.section.id}>
+                  <h2 className="mb-8 text-[13px] text-[#6f6f6f]">{section.section.label}</h2>
+                  <ul className="grid gap-16">
+                    {section.items.map((goal) => (
+                      <li key={goal.id}>
+                        <GoalCard goal={goal} />
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ))}
+            </div>
+          )}
+        </>
       )}
       <GoalComposer />
-      <p className="mt-20 flex flex-wrap gap-x-6 gap-y-2 text-[14px]">
-        <Link href={hrefFor({ name: 'now' })} className="text-[#9a9a9a] hover:text-white">
-          Now
-        </Link>
-        <Link href={hrefFor({ name: 'map' })} className="text-[#9a9a9a] hover:text-white">
-          Map
-        </Link>
-        <Link href={hrefFor({ name: 'activity' })} className="text-[#9a9a9a] hover:text-white">
-          Activity
-        </Link>
-        <Link href={hrefFor({ name: 'settings' })} className="text-[#9a9a9a] hover:text-white">
-          Sync
-        </Link>
-        {archived > 0 ? (
-          <Link href={hrefFor({ name: 'archive' })} className="text-[#9a9a9a] hover:text-white">
-            Archived · {archived}
-          </Link>
-        ) : null}
-      </p>
       <p className="mt-16 text-[13px] text-[#9a9a9a]">
         {storageLine(syncStatus, syncSettings.token !== '')}
         {syncMessage ? ` ${syncMessage}` : ''}
       </p>
     </div>
+  )
+}
+
+function FilterChip({
+  selected,
+  onClick,
+  children,
+}: {
+  selected: boolean
+  onClick: () => void
+  children: string
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={selected}
+      onClick={onClick}
+      className={selected ? 'text-[14px] text-white' : 'text-[14px] text-[#6f6f6f] hover:text-white'}
+    >
+      {children}
+    </button>
   )
 }
 
