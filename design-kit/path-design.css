@@ -1,0 +1,973 @@
+/* Path design profile
+   Extracted from the Path app (src/index.css and the screens that override it).
+   Dark only. Import once. Prefer these variables and .path-* classes.
+
+   Geist Variable is what Path loads via @fontsource-variable/geist.
+   Delete this import if the project already loads that face. */
+
+@import url("https://cdn.jsdelivr.net/npm/@fontsource-variable/geist@5.3.0/wght.css");
+
+:root {
+  color-scheme: dark;
+
+  /* Color. Page, cards, menus, and dialogs are pure black.
+     secondary / accent / muted surfaces are declared on the theme and unused
+     as fills — Path does not paint gray panels. */
+  --path-black: #000000;
+  --path-white: #ffffff;
+  --path-background: #000000;
+  --path-foreground: #ffffff;
+  --path-secondary: #141414;
+  --path-accent-surface: #161616;
+  --path-muted: #9a9a9a;
+  --path-faint: #6f6f6f;
+  --path-placeholder: #8f8f8f;
+  --path-quiet: #cfcfcf;
+  --path-icon: #c4c4c4;
+  --path-step: #d4d4d4;
+  --path-done: #8f8f8f;
+  --path-progress: #c8b99a;
+  --path-edge: #6a6a6a;
+  --path-edge-blocked: #8a8a8a;
+  --path-chart-1: #ffffff;
+  --path-chart-2: #9a9a9a;
+  --path-chart-3: #6f6f6f;
+  --path-chart-4: #3a3a3a;
+  --path-chart-5: #141414;
+
+  --path-border: rgba(255, 255, 255, 0.16);
+  --path-border-input: rgba(255, 255, 255, 0.2);
+  --path-border-faint: rgba(255, 255, 255, 0.1);
+  --path-border-soft: rgba(255, 255, 255, 0.15);
+  --path-ring-dialog: rgba(255, 255, 255, 0.25);
+  --path-ring-menu: rgba(255, 255, 255, 0.2);
+  --path-hover: rgba(255, 255, 255, 0.1);
+  --path-hover-ghost: rgba(255, 255, 255, 0.05);
+  --path-solid-hover: rgba(255, 255, 255, 0.85);
+  --path-hint-hover: rgba(255, 255, 255, 0.75);
+  --path-check: rgba(255, 255, 255, 0.5);
+  --path-strike: rgba(255, 255, 255, 0.3);
+  --path-overlay: rgba(0, 0, 0, 0.7);
+
+  /* Names Path's theme already uses. */
+  --background: var(--path-background);
+  --foreground: var(--path-foreground);
+  --card: var(--path-background);
+  --card-foreground: var(--path-foreground);
+  --popover: var(--path-background);
+  --popover-foreground: var(--path-foreground);
+  --primary: var(--path-white);
+  --primary-foreground: var(--path-black);
+  --secondary: var(--path-secondary);
+  --secondary-foreground: var(--path-white);
+  --muted: var(--path-secondary);
+  --muted-foreground: var(--path-muted);
+  --accent: var(--path-accent-surface);
+  --accent-foreground: var(--path-white);
+  --destructive: var(--path-white);
+  --border: var(--path-border);
+  --input: var(--path-border-input);
+  --ring: var(--path-white);
+  --radius: 0;
+
+  /* Type */
+  --path-font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --path-weight: 400;
+  --path-weight-medium: 500;
+  --path-tracking: -0.011em;
+  --path-tracking-tight: -0.02em;
+  --path-tracking-tighter: -0.03em;
+  --path-leading: 1.5;
+  --path-leading-relaxed: 1.625;
+  --path-leading-snug: 1.375;
+  --path-leading-tight: 1.25;
+
+  --path-text-tag: 0.75rem; /* 12 */
+  --path-text-label: 0.8125rem; /* 13 */
+  --path-text-nav: 0.875rem; /* 14 */
+  --path-text-body: 0.9375rem; /* 15 */
+  --path-text-step: 1rem; /* 16 */
+  --path-text-dialog: 1.125rem; /* 18 */
+  --path-text-sub: 1.25rem; /* 20 */
+  --path-text-now: 1.35rem; /* 21.6 */
+  --path-text-card: 1.375rem; /* 22 */
+  --path-text-card-lg: 1.5rem; /* 24 */
+  --path-text-hero: 1.65rem; /* 26.4 */
+  --path-text-hero-lg: 1.85rem; /* 29.6 */
+  --path-text-title: 1.75rem; /* 28 */
+  --path-text-title-lg: 2rem; /* 32 */
+
+  /* Space. Taken from the shell, sections, and stacks Path actually uses. */
+  --path-space-1: 0.25rem;
+  --path-space-2: 0.5rem;
+  --path-space-3: 0.75rem;
+  --path-space-4: 1rem;
+  --path-space-5: 1.25rem;
+  --path-space-6: 1.5rem;
+  --path-space-8: 2rem;
+  --path-space-9: 2.25rem;
+  --path-space-10: 2.5rem;
+  --path-space-12: 3rem;
+  --path-space-14: 3.5rem;
+  --path-space-16: 4rem;
+  --path-space-18: 4.5rem;
+  --path-space-20: 5rem;
+  --path-space-24: 6rem;
+  --path-space-30: 7.5rem;
+
+  /* Radius. Screens force square corners. Graph nodes alone use 8px. */
+  --path-radius: 0;
+  --path-radius-node: 8px;
+  --path-radius-check: 999px;
+
+  /* Lines */
+  --path-line: 1px;
+  --path-line-strong: 2px;
+
+  /* Shadow. Product surfaces have none. The inset shadow only kills autofill yellow. */
+  --path-shadow: none;
+  --path-shadow-autofill: 0 0 0 1000px #000000 inset;
+
+  /* Motion */
+  --path-ease-out: ease-out;
+  --path-duration-pop: 160ms;
+  --path-duration-dialog: 100ms;
+  --path-duration-progress: 500ms;
+  --path-duration-notice: 4200ms;
+
+  /* Layers */
+  --path-z-drag: 2;
+  --path-z-overlay: 50;
+  --path-z-skip: 80;
+
+  /* Layout */
+  --path-shell: 40rem;
+  --path-measure: 24rem;
+  --path-measure-md: 28rem;
+  --path-hit: 2.75rem;
+  --path-check: 18px;
+  --path-mark: 26px;
+  --path-mark-sm: 20px;
+  --path-break: 800px;
+}
+
+/* Reset and base ---------------------------------------------------------- */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--path-background);
+  color: var(--path-foreground);
+  font-family: var(--path-font-sans);
+  font-weight: var(--path-weight);
+  letter-spacing: var(--path-tracking);
+  line-height: var(--path-leading);
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  min-height: 100svh;
+  background: var(--path-background);
+  color: var(--path-foreground);
+  font-family: var(--path-font-sans);
+  font-weight: var(--path-weight);
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow-x: clip;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6,
+p {
+  margin: 0;
+  font: inherit;
+}
+
+ul,
+ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+}
+
+button {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+img,
+svg {
+  display: block;
+}
+
+::selection {
+  background: var(--path-white);
+  color: var(--path-black);
+}
+
+:focus-visible {
+  outline: var(--path-line) solid var(--path-white);
+  outline-offset: 3px;
+}
+
+input[type="date"] {
+  color-scheme: dark;
+  min-height: var(--path-hit);
+}
+
+input[type="date"]::-webkit-calendar-picker-indicator {
+  cursor: pointer;
+  filter: invert(1);
+  opacity: 0.7;
+}
+
+input:-webkit-autofill {
+  -webkit-text-fill-color: var(--path-white);
+  caret-color: var(--path-white);
+  box-shadow: var(--path-shadow-autofill);
+}
+
+/* Shell, header, type ----------------------------------------------------- */
+
+.path-shell {
+  width: min(100%, var(--path-shell));
+  margin-inline: auto;
+  padding: max(var(--path-space-9), env(safe-area-inset-top))
+    max(var(--path-space-6), env(safe-area-inset-right))
+    max(var(--path-space-18), env(safe-area-inset-bottom))
+    max(var(--path-space-6), env(safe-area-inset-left));
+}
+
+@media (min-width: 800px) {
+  .path-shell {
+    padding-top: max(var(--path-space-30), env(safe-area-inset-top));
+    padding-bottom: max(var(--path-space-24), env(safe-area-inset-bottom));
+  }
+}
+
+.path-skip {
+  position: absolute;
+  left: var(--path-space-4);
+  top: var(--path-space-4);
+  transform: translateY(-160%);
+  z-index: var(--path-z-skip);
+  background: var(--path-white);
+  color: var(--path-black);
+  padding: var(--path-space-2) var(--path-space-3);
+}
+
+.path-skip:focus {
+  transform: none;
+}
+
+.path-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--path-space-6);
+  margin-bottom: var(--path-space-14);
+}
+
+.path-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--path-space-2);
+  color: var(--path-white);
+  font-size: var(--path-text-body);
+  font-weight: var(--path-weight-medium);
+  letter-spacing: var(--path-tracking-tight);
+}
+
+.path-mark {
+  width: var(--path-mark);
+  height: var(--path-mark);
+  flex: none;
+}
+
+.path-mark-sm {
+  width: var(--path-mark-sm);
+  height: var(--path-mark-sm);
+}
+
+.path-header-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--path-space-5);
+}
+
+.path-title {
+  margin-top: var(--path-space-8);
+  font-size: var(--path-text-title);
+  font-weight: var(--path-weight-medium);
+  letter-spacing: var(--path-tracking-tighter);
+  text-wrap: balance;
+  overflow-wrap: break-word;
+}
+
+.path-lede,
+.path-prose {
+  max-width: var(--path-measure);
+  font-size: var(--path-text-body);
+  line-height: var(--path-leading-relaxed);
+  color: var(--path-muted);
+}
+
+.path-lede {
+  margin-top: var(--path-space-3);
+}
+
+.path-kicker {
+  margin: 0 0 var(--path-space-8);
+  font-size: var(--path-text-label);
+  color: var(--path-faint);
+}
+
+.path-section-label {
+  font-size: var(--path-text-label);
+  color: var(--path-muted);
+}
+
+.path-back {
+  font-size: var(--path-text-nav);
+  color: var(--path-muted);
+}
+
+.path-back:hover {
+  color: var(--path-white);
+}
+
+.path-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--path-space-2) var(--path-space-6);
+  margin-top: var(--path-space-20);
+  font-size: var(--path-text-nav);
+}
+
+.path-nav a {
+  color: var(--path-muted);
+}
+
+.path-nav a:hover,
+.path-nav a[aria-current="page"] {
+  color: var(--path-white);
+}
+
+.path-meta {
+  margin-top: var(--path-space-16);
+  font-size: var(--path-text-label);
+  color: var(--path-muted);
+}
+
+.path-num {
+  font-variant-numeric: tabular-nums;
+}
+
+.path-stack {
+  display: grid;
+  gap: var(--path-space-20);
+}
+
+.path-stack-loose {
+  display: grid;
+  gap: var(--path-space-16);
+}
+
+/* Buttons ------------------------------------------------------------------ */
+
+.path-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--path-hit);
+  border: var(--path-line) solid transparent;
+  border-radius: var(--path-radius);
+  background: transparent;
+  box-shadow: var(--path-shadow);
+  font-size: var(--path-text-body);
+  line-height: 1;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.path-btn:active {
+  transform: translateY(1px);
+}
+
+.path-btn:disabled {
+  opacity: 0.3;
+  pointer-events: none;
+}
+
+.path-btn-text {
+  padding: 0;
+  font-weight: var(--path-weight);
+  color: var(--path-quiet);
+}
+
+.path-btn-text:hover {
+  background: transparent;
+  color: var(--path-white);
+}
+
+.path-btn-solid {
+  padding: 0 var(--path-space-4);
+  background: var(--path-white);
+  color: var(--path-black);
+  font-weight: var(--path-weight-medium);
+}
+
+.path-btn-solid:hover {
+  background: var(--path-solid-hover);
+}
+
+.path-btn-line {
+  padding: 0 var(--path-space-4);
+  border-color: var(--path-border-input);
+  color: var(--path-quiet);
+  font-weight: var(--path-weight);
+}
+
+.path-btn-line:hover {
+  background: var(--path-hover-ghost);
+  color: var(--path-white);
+}
+
+.path-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--path-space-8);
+}
+
+.path-icon-btn {
+  display: grid;
+  width: var(--path-hit);
+  height: var(--path-hit);
+  place-items: center;
+  border-radius: var(--path-radius);
+  color: var(--path-icon);
+}
+
+.path-icon-btn:hover {
+  background: transparent;
+  color: var(--path-white);
+}
+
+/* Fields ------------------------------------------------------------------- */
+
+.path-form {
+  display: grid;
+  gap: var(--path-space-8);
+}
+
+.path-field {
+  display: grid;
+  gap: var(--path-space-2);
+}
+
+.path-field-label {
+  font-size: var(--path-text-label);
+  color: var(--path-muted);
+}
+
+.path-field-hint {
+  margin-left: var(--path-space-2);
+  color: var(--path-placeholder);
+}
+
+.path-input {
+  width: 100%;
+  min-width: 0;
+  height: var(--path-hit);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-bottom: var(--path-line) solid var(--path-border-input);
+  border-radius: var(--path-radius);
+  background: transparent;
+  box-shadow: var(--path-shadow);
+  color: var(--path-white);
+  font-size: var(--path-text-step);
+  outline: none;
+}
+
+.path-input::placeholder {
+  color: var(--path-placeholder);
+}
+
+.path-input:focus,
+.path-input:focus-visible {
+  border-bottom-color: var(--path-white);
+}
+
+.path-input:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Tags, hints, toasts, empty ---------------------------------------------- */
+
+.path-tag {
+  font-size: var(--path-text-tag);
+  color: var(--path-faint);
+}
+
+.path-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--path-space-1) var(--path-space-5);
+  margin-bottom: var(--path-space-8);
+  color: var(--path-muted);
+  font-size: var(--path-text-label);
+  line-height: var(--path-leading-relaxed);
+}
+
+.path-hint-action,
+.path-hint-quiet {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--path-hit);
+  font-size: var(--path-text-label);
+}
+
+.path-hint-action {
+  color: var(--path-white);
+}
+
+.path-hint-action:hover {
+  color: var(--path-hint-hover);
+}
+
+.path-hint-quiet {
+  color: var(--path-muted);
+}
+
+.path-hint-quiet:hover {
+  color: var(--path-white);
+}
+
+.path-hint-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--path-space-2);
+}
+
+/* Path announces success in place: gray sentence, no chrome, no shadow.
+   It clears itself after 4.2s in the app. */
+.path-toast {
+  margin: 0 0 var(--path-space-8);
+  color: var(--path-muted);
+  font-size: var(--path-text-nav);
+}
+
+.path-toast-alert {
+  max-width: var(--path-measure-md);
+  color: var(--path-white);
+  font-size: var(--path-text-nav);
+  line-height: var(--path-leading-relaxed);
+}
+
+.path-empty {
+  max-width: var(--path-measure);
+}
+
+.path-empty-title {
+  font-size: var(--path-text-title);
+  font-weight: var(--path-weight-medium);
+  letter-spacing: var(--path-tracking-tighter);
+}
+
+.path-empty-body {
+  margin-top: var(--path-space-4);
+  color: var(--path-muted);
+  font-size: var(--path-text-body);
+  line-height: var(--path-leading-relaxed);
+}
+
+/* Cards and rows. Cards are type, not boxes. ------------------------------ */
+
+.path-card {
+  position: relative;
+}
+
+.path-card-link {
+  display: block;
+  padding-right: 3rem;
+  color: inherit;
+}
+
+.path-card-title {
+  font-size: var(--path-text-card);
+  font-weight: var(--path-weight-medium);
+  letter-spacing: var(--path-tracking-tighter);
+  text-wrap: balance;
+  overflow-wrap: break-word;
+}
+
+@media (min-width: 640px) {
+  .path-card-title {
+    font-size: var(--path-text-card-lg);
+  }
+}
+
+.path-card-why {
+  margin-top: var(--path-space-2);
+  color: var(--path-muted);
+  font-size: var(--path-text-body);
+  line-height: var(--path-leading-relaxed);
+  text-wrap: pretty;
+}
+
+.path-card-next {
+  display: flex;
+  gap: var(--path-space-4);
+  margin-top: var(--path-space-4);
+  font-size: var(--path-text-body);
+  line-height: var(--path-leading-snug);
+}
+
+.path-dim {
+  flex: none;
+  color: var(--path-muted);
+}
+
+.path-hero {
+  margin-top: var(--path-space-2);
+  font-size: var(--path-text-hero);
+  font-weight: var(--path-weight-medium);
+  letter-spacing: var(--path-tracking-tighter);
+  line-height: var(--path-leading-tight);
+  text-wrap: balance;
+  overflow-wrap: break-word;
+}
+
+@media (min-width: 640px) {
+  .path-hero {
+    font-size: var(--path-text-hero-lg);
+  }
+}
+
+.path-steps {
+  margin-top: var(--path-space-4);
+}
+
+.path-add {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--path-space-4);
+  margin-top: var(--path-space-4);
+}
+
+.path-add .path-input {
+  flex: 1;
+}
+
+.path-input-title {
+  font-size: var(--path-text-sub);
+}
+
+.path-input-fit {
+  width: auto;
+}
+
+.path-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.path-card-meta {
+  margin-top: var(--path-space-2);
+  color: var(--path-muted);
+  font-size: var(--path-text-label);
+}
+
+.path-card .path-icon-btn {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+
+.path-row {
+  display: grid;
+  grid-template-columns: var(--path-hit) var(--path-hit) minmax(0, 1fr) var(--path-hit);
+  align-items: start;
+}
+
+.path-row-title {
+  display: flex;
+  align-items: center;
+  min-height: var(--path-hit);
+  color: var(--path-step);
+  font-size: var(--path-text-step);
+  overflow-wrap: break-word;
+}
+
+.path-row-title[data-current="true"] {
+  color: var(--path-white);
+  font-weight: var(--path-weight-medium);
+}
+
+.path-row-title[data-done="true"] {
+  color: var(--path-done);
+  text-decoration: line-through;
+  text-decoration-color: var(--path-strike);
+}
+
+@media (hover: hover) {
+  .path-reveal {
+    opacity: 0;
+  }
+
+  .path-card:hover .path-reveal,
+  .path-card:focus-within .path-reveal,
+  .path-row:hover .path-reveal,
+  .path-row:focus-within .path-reveal {
+    opacity: 1;
+  }
+}
+
+/* Progress and checks ------------------------------------------------------ */
+
+.path-progress {
+  display: flex;
+  align-items: center;
+  gap: var(--path-space-4);
+  margin-top: var(--path-space-5);
+}
+
+.path-progress-track {
+  flex: 1;
+  height: var(--path-line-strong);
+  background: var(--path-border-soft);
+}
+
+.path-progress-fill {
+  height: var(--path-line-strong);
+  background: var(--path-white);
+  transition: width var(--path-duration-progress) var(--path-ease-out);
+}
+
+.path-progress-label {
+  flex: none;
+  color: var(--path-muted);
+  font-size: var(--path-text-label);
+  font-variant-numeric: tabular-nums;
+}
+
+.path-check {
+  display: grid;
+  width: var(--path-hit);
+  height: var(--path-hit);
+  place-items: center;
+}
+
+.path-check-mark {
+  display: grid;
+  width: var(--path-check);
+  height: var(--path-check);
+  place-items: center;
+  border: var(--path-line) solid var(--path-check);
+  border-radius: var(--path-radius-check);
+  background: transparent;
+}
+
+.path-check[data-tone="done"] .path-check-mark {
+  border-color: var(--path-white);
+  background: var(--path-white);
+  animation: path-check-pop var(--path-duration-pop) var(--path-ease-out);
+}
+
+.path-check[data-tone="active"] .path-check-mark {
+  border-color: var(--path-progress);
+}
+
+.path-check[data-tone="blocked"] .path-check-mark {
+  border-style: dashed;
+}
+
+.path-check-dot {
+  width: 0.375rem;
+  height: 0.375rem;
+  border-radius: var(--path-radius-check);
+  background: var(--path-progress);
+}
+
+/* Menus and dialogs -------------------------------------------------------- */
+
+.path-menu {
+  width: max-content;
+  min-width: 9rem;
+  padding: var(--path-space-1);
+  border-radius: var(--path-radius);
+  background: var(--path-black);
+  box-shadow: 0 0 0 var(--path-line) var(--path-ring-menu);
+}
+
+.path-menu-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: var(--path-hit);
+  padding: 0 var(--path-space-3);
+  border-radius: var(--path-radius);
+  color: var(--path-white);
+  font-size: var(--path-text-body);
+  text-align: left;
+}
+
+.path-menu-item:hover,
+.path-menu-item:focus-visible,
+.path-menu-item[aria-checked="true"] {
+  background: var(--path-hover);
+  outline: none;
+}
+
+.path-menu-item:disabled {
+  opacity: 0.5;
+}
+
+.path-panel,
+.path-dialog {
+  width: min(100%, var(--path-measure));
+  border-radius: var(--path-radius);
+  background: var(--path-black);
+  color: var(--path-white);
+  box-shadow: 0 0 0 var(--path-line) var(--path-ring-dialog);
+}
+
+.path-panel-copy,
+.path-dialog-copy {
+  display: grid;
+  gap: 0.375rem;
+  padding: var(--path-space-6) var(--path-space-6) 0;
+}
+
+.path-dialog-title {
+  font-size: var(--path-text-dialog);
+  font-weight: var(--path-weight-medium);
+  letter-spacing: var(--path-tracking-tight);
+  text-align: left;
+}
+
+.path-dialog-body {
+  color: var(--path-muted);
+  font-size: var(--path-text-body);
+  line-height: var(--path-leading-relaxed);
+  text-align: left;
+}
+
+.path-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--path-space-2);
+  margin-top: var(--path-space-6);
+  padding: var(--path-space-4) var(--path-space-6);
+  border-top: var(--path-line) solid var(--path-border-soft);
+  background: transparent;
+}
+
+.path-dialog-root {
+  position: fixed;
+  inset: 0;
+  z-index: var(--path-z-overlay);
+}
+
+.path-dialog-root[hidden] {
+  display: none;
+}
+
+.path-dialog-backdrop {
+  position: absolute;
+  inset: 0;
+  background: var(--path-overlay);
+  animation: path-fade var(--path-duration-dialog) var(--path-ease-out);
+}
+
+.path-dialog {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  animation: path-dialog-in var(--path-duration-dialog) var(--path-ease-out);
+}
+
+/* Motion ------------------------------------------------------------------- */
+
+@keyframes path-check-pop {
+  from {
+    transform: scale(0.7);
+    opacity: 0.4;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+@keyframes path-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes path-dialog-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

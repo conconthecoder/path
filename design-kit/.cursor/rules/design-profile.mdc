@@ -1,0 +1,21 @@
+---
+description: Path visual design profile. Apply it to every interface.
+alwaysApply: true
+---
+
+# Path design profile
+
+Follow the Path design profile for every screen, component, and style.
+
+- Read `design/DESIGN.md` when that file exists. Otherwise read `design-kit/DESIGN.md`. That file is the whole spec, with every value inline. Follow it even when the CSS file is absent.
+- When `design/path-design.css` or `design-kit/path-design.css` exists, use its custom properties and `path-*` classes instead of re-deriving them. Do not invent a parallel palette, type scale, radius, or shadow.
+- Dark only. The page is `#000000`. Text is `#ffffff`. Secondary text is `#9a9a9a`. Faint labels are `#6f6f6f`.
+- White is the only emphasis. `#c8b99a` is reserved for an in-progress status. Do not use it as a brand color, and do not add red.
+- Square corners on controls, menus, and dialogs. No gradients. No drop shadows. Lines are 1px, white at low opacity. Cards are type, not boxes.
+- The column is `40rem`, centered, with the shell padding and safe-area insets from the stylesheet. Hit targets are at least `2.75rem`.
+- Type is Geist Variable, then `ui-sans-serif, system-ui, sans-serif`. Body is 15px at weight 400. Titles are weight 500 with tracking `-0.03em`.
+- Copy is short, calm, and specific. Sentence case. No emoji, no exclamation marks, no marketing voice.
+- The mark is the ellipse and arrow (`mark.svg`, from `assets/path-logo.png`). App icons are a black field with that mark centered. Do not recolor it or add a second logo.
+- In the Path repository, leave `src/` on its current styles unless a migration is explicitly requested.
+
+Tokens live in `tokens.json` next to the CSS. Tailwind v3 projects can load `tailwind.preset.js` as a preset. The stylesheet still has to load.

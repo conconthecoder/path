@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#000000" />
+    <meta name="color-scheme" content="dark" />
+    <title>Path design</title>
+    <link rel="icon" href="mark.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="path-design.css" />
+  </head>
+  <body>
+    <a class="path-skip" href="#content">Skip to content</a>
+    <div class="path-shell">
+      <header class="path-header">
+        <a class="path-brand" href="#content">
+          <img class="path-mark" src="mark.svg" alt="" />
+          Path
+        </a>
+        <div class="path-header-actions">
+          <button class="path-btn path-btn-text" type="button">Export</button>
+          <button class="path-btn path-btn-text" type="button">Import</button>
+        </div>
+      </header>
+
+      <p class="path-toast" role="status">Imported 2 goals.</p>
+
+      <main id="content" class="path-stack">
+        <section>
+          <h2 class="path-kicker">Empty</h2>
+          <div class="path-empty">
+            <p class="path-empty-title">No goals yet</p>
+            <p class="path-empty-body">Name a place you want to get to. The steps are how you get there.</p>
+          </div>
+        </section>
+
+        <section>
+          <h2 class="path-kicker">Goal</h2>
+          <article class="path-card">
+            <a class="path-card-link" href="#steps">
+              <h3 class="path-card-title">Call the clinic</h3>
+              <p style="margin-top: 0.25rem"><span class="path-tag">Mine</span></p>
+              <p class="path-card-why">The referral expires in March.</p>
+              <div class="path-progress">
+                <div
+                  class="path-progress-track"
+                  role="progressbar"
+                  aria-valuemin="0"
+                  aria-valuemax="3"
+                  aria-valuenow="1"
+                  aria-label="1 of 3 steps"
+                >
+                  <div class="path-progress-fill" style="width: 33%"></div>
+                </div>
+                <p class="path-progress-label">1/3</p>
+              </div>
+              <p class="path-card-next">
+                <span class="path-dim">Next</span>
+                <span>Find the number</span>
+              </p>
+              <p class="path-card-meta path-num">Mar 12 · 14 weeks</p>
+            </a>
+            <button class="path-icon-btn path-reveal" type="button" aria-label="Actions for Call the clinic">
+              <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+                <circle cx="3.25" cy="8" r="1.15" fill="currentColor" />
+                <circle cx="8" cy="8" r="1.15" fill="currentColor" />
+                <circle cx="12.75" cy="8" r="1.15" fill="currentColor" />
+              </svg>
+            </button>
+          </article>
+        </section>
+
+        <section id="steps">
+          <h2 class="path-kicker">Steps</h2>
+          <p class="path-section-label">Next</p>
+          <p class="path-hero">Find the number</p>
+          <ol class="path-steps">
+            <li class="path-row">
+              <button class="path-icon-btn path-reveal" type="button" aria-label="Reorder Find the number">
+                <svg width="10" height="16" viewBox="0 0 10 16" aria-hidden="true">
+                  <circle cx="2" cy="2.5" r="1.15" fill="currentColor" />
+                  <circle cx="8" cy="2.5" r="1.15" fill="currentColor" />
+                  <circle cx="2" cy="8" r="1.15" fill="currentColor" />
+                  <circle cx="8" cy="8" r="1.15" fill="currentColor" />
+                  <circle cx="2" cy="13.5" r="1.15" fill="currentColor" />
+                  <circle cx="8" cy="13.5" r="1.15" fill="currentColor" />
+                </svg>
+              </button>
+              <button class="path-check" type="button" data-tone="active" aria-label="Mark done: Find the number">
+                <span class="path-check-mark"><span class="path-check-dot"></span></span>
+              </button>
+              <p class="path-row-title" data-current="true">Find the number</p>
+              <button class="path-icon-btn path-reveal" type="button" aria-label="Actions for Find the number">
+                <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+                  <circle cx="3.25" cy="8" r="1.15" fill="currentColor" />
+                  <circle cx="8" cy="8" r="1.15" fill="currentColor" />
+                  <circle cx="12.75" cy="8" r="1.15" fill="currentColor" />
+                </svg>
+              </button>
+            </li>
+            <li class="path-row">
+              <span class="path-icon-btn" aria-hidden="true"></span>
+              <button class="path-check" type="button" data-tone="idle" aria-label="Mark done: Book a morning">
+                <span class="path-check-mark"></span>
+              </button>
+              <p class="path-row-title">Book a morning</p>
+              <span></span>
+            </li>
+            <li class="path-row">
+              <span class="path-icon-btn" aria-hidden="true"></span>
+              <button class="path-check" type="button" data-tone="blocked" aria-label="Mark done: Go">
+                <span class="path-check-mark"></span>
+              </button>
+              <p class="path-row-title">Go</p>
+              <span></span>
+            </li>
+            <li class="path-row">
+              <span class="path-icon-btn" aria-hidden="true"></span>
+              <button class="path-check" type="button" data-tone="done" aria-label="Mark not done: Ask for the referral">
+                <span class="path-check-mark">
+                  <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+                    <path
+                      d="M1.6 5.2 L3.9 7.4 L8.4 2.6"
+                      fill="none"
+                      stroke="#000"
+                      stroke-width="1.4"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                  </svg>
+                </span>
+              </button>
+              <p class="path-row-title" data-done="true">Ask for the referral</p>
+              <span></span>
+            </li>
+          </ol>
+          <form class="path-add">
+            <label class="path-sr" for="add-step">New step</label>
+            <input class="path-input" id="add-step" type="text" placeholder="Add a step" autocomplete="off" />
+            <button class="path-btn path-btn-text" type="submit" disabled>Add</button>
+          </form>
+        </section>
+
+        <section>
+          <h2 class="path-kicker">Form</h2>
+          <form class="path-form">
+            <div class="path-field">
+              <label class="path-field-label" for="goal">Goal</label>
+              <input class="path-input path-input-title" id="goal" type="text" value="Call the clinic" />
+            </div>
+            <div class="path-field">
+              <label class="path-field-label" for="why">Why <span class="path-field-hint">optional</span></label>
+              <input class="path-input" id="why" type="text" placeholder="Why this matters" />
+            </div>
+            <div class="path-field">
+              <label class="path-field-label" for="when">Target date <span class="path-field-hint">optional</span></label>
+              <input class="path-input path-input-fit" id="when" type="date" value="2026-03-12" />
+            </div>
+            <div class="path-actions">
+              <button class="path-btn path-btn-solid" type="button">Add goal</button>
+              <button class="path-btn path-btn-text" type="button">Cancel</button>
+            </div>
+          </form>
+        </section>
+
+        <section>
+          <h2 class="path-kicker">Dialog</h2>
+          <div class="path-panel">
+            <div class="path-panel-copy">
+              <h3 class="path-dialog-title">Delete this goal</h3>
+              <p class="path-dialog-body">“Call the clinic” and its steps will be removed from this browser.</p>
+            </div>
+            <div class="path-dialog-actions">
+              <button class="path-btn path-btn-line" type="button">Cancel</button>
+              <button class="path-btn path-btn-solid" type="button" id="open-dialog">Delete</button>
+            </div>
+          </div>
+        </section>
+
+        <section>
+          <h2 class="path-kicker">Menu</h2>
+          <div class="path-menu" role="menu" aria-label="Goal actions">
+            <button class="path-menu-item" type="button" role="menuitem">Archive</button>
+            <button class="path-menu-item" type="button" role="menuitem">Delete</button>
+          </div>
+        </section>
+
+        <section>
+          <h2 class="path-kicker">Hint</h2>
+          <div class="path-hint">
+            <span class="path-hint-label">
+              <img class="path-mark path-mark-sm" src="mark.svg" alt="" />
+              Add to your home screen.
+            </span>
+            <button class="path-hint-action" type="button">Install</button>
+            <button class="path-hint-quiet" type="button">Dismiss</button>
+          </div>
+          <p class="path-meta">Stored in this browser.</p>
+          <nav class="path-nav" aria-label="Sections">
+            <a href="#content">Now</a>
+            <a href="#content">Map</a>
+            <a href="#content">Activity</a>
+            <a href="#content" aria-current="page">Sync</a>
+          </nav>
+        </section>
+      </main>
+    </div>
+
+    <div class="path-dialog-root" id="dialog" hidden>
+      <div class="path-dialog-backdrop" data-close></div>
+      <div
+        class="path-dialog"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="dialog-title"
+        aria-describedby="dialog-body"
+      >
+        <div class="path-dialog-copy">
+          <h3 class="path-dialog-title" id="dialog-title">Delete this goal</h3>
+          <p class="path-dialog-body" id="dialog-body">“Call the clinic” and its steps will be removed from this browser.</p>
+        </div>
+        <div class="path-dialog-actions">
+          <button class="path-btn path-btn-line" type="button" data-close>Cancel</button>
+          <button class="path-btn path-btn-solid" type="button" data-close>Delete</button>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      const dialog = document.getElementById("dialog")
+      const open = document.getElementById("open-dialog")
+      function show(next) {
+        dialog.hidden = !next
+        if (next) dialog.querySelector(".path-btn-solid").focus()
+      }
+      open.addEventListener("click", () => show(true))
+      dialog.addEventListener("click", (event) => {
+        if (event.target.closest("[data-close]")) show(false)
+      })
+      document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape" && !dialog.hidden) show(false)
+      })
+    </script>
+  </body>
+</html>
