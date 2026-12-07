@@ -100,7 +100,7 @@ CORS allows any origin. The token is a header, not a cookie.
 
 ## Endpoints
 
-The Hobby plan allows 12 serverless functions, so every route below is one function: `api/[[...path]].ts`. The URLs do not change.
+The Hobby plan allows 12 serverless functions, so every route below is one function, `api/hub.ts`. `vercel.json` rewrites `/api/:path*` onto it. The public URLs do not change.
 
 ### Get state
 

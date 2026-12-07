@@ -54,6 +54,21 @@ describe('nodeHandler', () => {
     expect(JSON.parse(captured.payload())).toMatchObject({ goal: { title: 'Clinic', source: 'mark' } })
   })
 
+  it('reads a nested route rewritten onto the single hub function', async () => {
+    const handler = nodeHandler('/api/state', () => ({ store: memoryStore(), token: 'secret' }))
+    const captured = capture()
+    await handler(
+      {
+        method: 'GET',
+        url: '/api/hub?__path=finance/config',
+        headers: { authorization: 'Bearer secret' },
+      },
+      captured.res,
+    )
+    expect(captured.statusCode()).toBe(200)
+    expect(JSON.parse(captured.payload())).toEqual({ configured: false, environment: null, applicationId: null })
+  })
+
   it('reads the route from a Vercel catch-all query', async () => {
     const handler = nodeHandler('/api/state', () => ({ store: memoryStore(), token: 'secret' }))
     const captured = capture()
