@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Mark } from './Mark.tsx'
 import { reminderVisible, snoozeExportReminder } from '../backup-reminder.ts'
 import {
   installMode,
@@ -128,7 +129,8 @@ export function InstallHint() {
 
   return (
     <div className={hintRow}>
-      <span>
+      <span className="inline-flex items-center gap-2">
+        <Mark className="size-5 text-white" />
         {mode === 'ios'
           ? 'Add to your home screen. Share > Add to Home Screen.'
           : 'Add to your home screen.'}

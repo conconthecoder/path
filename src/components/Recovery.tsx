@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Mark } from './Mark.tsx'
 import { ConfirmDialog } from './ConfirmDialog.tsx'
 import { SolidButton, TextButton } from './bits.tsx'
 import { downloadText } from '../storage.ts'
@@ -16,7 +17,10 @@ export function Recovery({
 
   return (
     <div className="shell">
-      <p className="text-[15px] font-medium tracking-[-0.02em]">Path</p>
+      <p className="inline-flex items-center gap-2 text-[15px] font-medium tracking-[-0.02em]">
+        <Mark className="size-[26px]" />
+        Path
+      </p>
       <div className="mt-16 max-w-md">
         <h1 className="text-[1.75rem] font-medium tracking-[-0.03em]">Saved goals couldn’t be read</h1>
         <p className="mt-4 text-[15px] leading-relaxed text-[#9a9a9a]">{message}</p>
