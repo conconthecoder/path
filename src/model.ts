@@ -2,6 +2,7 @@ export const LIMITS = {
   title: 120,
   why: 180,
   step: 160,
+  category: 40,
   goals: 200,
   steps: 300,
   source: 40,
@@ -10,8 +11,23 @@ export const LIMITS = {
 export const APP_SOURCE = 'app'
 
 export const BACKUP_APP = 'path'
-export const BACKUP_VERSION = 2
-const READABLE_VERSIONS = new Set([1, 2])
+export const BACKUP_VERSION = 3
+const READABLE_VERSIONS = new Set([1, 2, 3])
+
+export const PRIORITIES = ['high', 'medium', 'low', 'none'] as const
+export type Priority = (typeof PRIORITIES)[number]
+
+export const NATURES = ['practical', 'abstract'] as const
+export type Nature = (typeof NATURES)[number]
+
+export const NOW_SECONDARY_LIMIT = 3
+
+export type NowBoard = {
+  primary: string | null
+  secondary: string[]
+  updatedAt: string
+  updatedBy: string
+}
 
 export const STEP_STATUSES = ['not-started', 'in-progress', 'blocked', 'done'] as const
 export type StepStatus = (typeof STEP_STATUSES)[number]
@@ -42,6 +58,9 @@ export type Goal = {
   title: string
   why: string
   targetDate: string | null
+  category: string
+  priority: Priority
+  nature: Nature | null
   steps: Step[]
   archived: boolean
   createdAt: string
@@ -50,11 +69,17 @@ export type Goal = {
   updatedBy: string
 }
 
+export type PathDocument = {
+  goals: Goal[]
+  now: NowBoard
+}
+
 export type Backup = {
   app: typeof BACKUP_APP
   version: typeof BACKUP_VERSION
   exportedAt?: string
   goals: Goal[]
+  now: NowBoard
 }
 
 export function oneLine(value: string, max: number): string {
@@ -141,6 +166,9 @@ export function createGoal(input: {
     title,
     why: oneLine(input.why, LIMITS.why),
     targetDate: input.targetDate && isIsoDate(input.targetDate) ? input.targetDate : null,
+    category: '',
+    priority: 'none',
+    nature: null,
     steps: [],
     archived: false,
     createdAt: at,
@@ -148,6 +176,48 @@ export function createGoal(input: {
     updatedAt: at,
     updatedBy: source,
   }
+}
+
+export function emptyNow(at = '1970-01-01T00:00:00.000Z', by = APP_SOURCE): NowBoard {
+  return { primary: null, secondary: [], updatedAt: at, updatedBy: by }
+}
+
+export function sameNowSlots(left: NowBoard, right: NowBoard): boolean {
+  return left.primary === right.primary && left.secondary.join('\0') === right.secondary.join('\0')
+}
+
+export function pruneNow(board: NowBoard, goals: readonly Goal[]): NowBoard {
+  const live = new Set<string>()
+  for (const goal of goals) {
+    if (goal.archived) continue
+    for (const step of goal.steps) {
+      if (step.status === 'done') continue
+      live.add(step.id)
+    }
+  }
+  const primary = board.primary && live.has(board.primary) ? board.primary : null
+  const secondary: string[] = []
+  for (const id of board.secondary) {
+    if (id === primary || !live.has(id) || secondary.includes(id)) continue
+    secondary.push(id)
+    if (secondary.length === NOW_SECONDARY_LIMIT) break
+  }
+  if (primary === board.primary && secondary.length === board.secondary.length && secondary.every((id, index) => id === board.secondary[index])) {
+    return board
+  }
+  return { ...board, primary, secondary }
+}
+
+export function goalCategories(goals: readonly Goal[]): string[] {
+  const seen = new Set<string>()
+  const names: string[] = []
+  for (const goal of goals) {
+    const name = goal.category.trim()
+    if (!name || seen.has(name)) continue
+    seen.add(name)
+    names.push(name)
+  }
+  return names.sort((left, right) => left.localeCompare(right))
 }
 
 export function progressOf(goal: Goal): { done: number; total: number; ratio: number } {
@@ -366,26 +436,31 @@ export function formatTarget(
   return { date, relative }
 }
 
-export function toBackup(goals: Goal[], now = new Date()): Backup {
+export function toBackup(goals: Goal[], at = new Date(), board: NowBoard = emptyNow()): Backup {
   return {
     app: BACKUP_APP,
     version: BACKUP_VERSION,
-    exportedAt: now.toISOString(),
+    exportedAt: at.toISOString(),
     goals,
+    now: pruneNow(board, goals),
   }
 }
 
-export function readBackup(text: string): Goal[] {
+export function readBackup(text: string): PathDocument {
   let parsed: unknown
   try {
     parsed = JSON.parse(text.replace(/^\uFEFF/, '').trim())
   } catch {
     throw new Error("This file isn’t a Path backup.")
   }
-  return parseBackup(parsed)
+  return parseDocument(parsed)
 }
 
 export function parseBackup(data: unknown): Goal[] {
+  return parseDocument(data).goals
+}
+
+export function parseDocument(data: unknown): PathDocument {
   if (!data || typeof data !== 'object' || Array.isArray(data)) {
     throw new Error("This file isn’t a Path backup.")
   }
@@ -410,7 +485,7 @@ export function parseBackup(data: unknown): Goal[] {
       ids.add(step.id)
     }
   }
-  return goals
+  return { goals, now: pruneNow(parseNow(record.now), goals) }
 }
 
 function parseGoal(value: unknown, index: number): Goal {
@@ -443,12 +518,47 @@ function parseGoal(value: unknown, index: number): Goal {
     title,
     why: typeof record.why === 'string' ? oneLine(record.why, LIMITS.why) : '',
     targetDate,
+    category: typeof record.category === 'string' ? oneLine(record.category, LIMITS.category) : '',
+    priority: parsePriority(record.priority),
+    nature: parseNature(record.nature),
     steps,
     archived: record.archived === undefined ? false : requiredBoolean(record.archived, label),
     createdAt,
     source,
     updatedAt: parseTimestamp(record.updatedAt, createdAt),
     updatedBy: parseActor(record.updatedBy, source),
+  }
+}
+
+function parsePriority(value: unknown): Priority {
+  if (typeof value === 'string' && (PRIORITIES as readonly string[]).includes(value)) return value as Priority
+  return 'none'
+}
+
+function parseNature(value: unknown): Nature | null {
+  if (value === 'practical' || value === 'abstract') return value
+  return null
+}
+
+function parseNow(value: unknown): NowBoard {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return emptyNow()
+  const record = value as Record<string, unknown>
+  const primary = typeof record.primary === 'string' && record.primary.trim() ? record.primary.trim() : null
+  const secondary: string[] = []
+  if (Array.isArray(record.secondary)) {
+    for (const item of record.secondary) {
+      if (typeof item !== 'string') continue
+      const id = item.trim()
+      if (!id || id === primary || secondary.includes(id)) continue
+      secondary.push(id)
+      if (secondary.length === NOW_SECONDARY_LIMIT) break
+    }
+  }
+  return {
+    primary,
+    secondary,
+    updatedAt: parseTimestamp(record.updatedAt, emptyNow().updatedAt),
+    updatedBy: parseActor(record.updatedBy, APP_SOURCE),
   }
 }
 

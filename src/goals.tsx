@@ -20,6 +20,7 @@ import {
   placeGoalSteps,
   reorderGoalSteps,
   sameHubContent,
+  setNowBoard,
   upsertGoal,
   upsertStep,
   type Activity,
@@ -31,9 +32,12 @@ import {
   assertGoalCapacity,
   assertStepCapacity,
   createStep,
+  emptyNow,
+  pruneNow,
   withDependency,
   withoutDependency,
   type Goal,
+  type NowBoard,
   type StepStatus,
 } from './model.ts'
 import { Recovery } from './components/Recovery.tsx'
@@ -63,6 +67,7 @@ export type SyncStatus = 'local' | 'syncing' | 'synced' | 'offline' | 'error'
 
 type Local = {
   goals: Goal[]
+  now: NowBoard
   revision: number
   tombstones: SyncMeta['tombstones']
   activity: Activity[]
@@ -71,6 +76,7 @@ type Local = {
 
 type Store = {
   goals: Goal[]
+  now: NowBoard
   activity: Activity[]
   saveMessage: string | null
   syncStatus: SyncStatus
@@ -85,7 +91,11 @@ type Store = {
   reconnectFile: () => Promise<void>
   forgetFile: () => Promise<void>
   addGoal: (input: { title: string; why: string; targetDate: string | null }) => Goal
-  updateGoal: (id: string, patch: Partial<Pick<Goal, 'title' | 'why' | 'targetDate' | 'archived'>>) => void
+  updateGoal: (
+    id: string,
+    patch: Partial<Pick<Goal, 'title' | 'why' | 'targetDate' | 'archived' | 'category' | 'priority' | 'nature'>>,
+  ) => void
+  setNow: (board: NowBoard) => void
   deleteGoal: (id: string) => void
   addStep: (goalId: string, title: string) => void
   updateStep: (goalId: string, stepId: string, patch: Partial<{ title: string; status: StepStatus; hours: number | null }>) => void
@@ -95,7 +105,7 @@ type Store = {
   arrangeSteps: (goalId: string) => void
   deleteStep: (goalId: string, stepId: string) => void
   moveStep: (goalId: string, from: number, to: number) => void
-  replaceGoals: (goals: Goal[]) => void
+  replaceGoals: (goals: Goal[], board?: NowBoard) => void
 }
 
 const GoalsContext = createContext<Store | null>(null)
@@ -110,9 +120,10 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
   const [initial] = useState(loadState)
   const [local, setLocal] = useState<Local>(() =>
     initial.kind === 'corrupt'
-      ? { goals: [], revision: 0, tombstones: [], activity: [], base: null }
+      ? { goals: [], now: emptyNow(), revision: 0, tombstones: [], activity: [], base: null }
       : {
           goals: initial.goals,
+          now: initial.now,
           revision: initial.meta.revision,
           tombstones: initial.meta.tombstones,
           activity: initial.meta.activity,
@@ -154,7 +165,7 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
     } catch {
       // If storage is blocked, continue in memory.
     }
-    const cleared: Local = { goals: [], revision: 0, tombstones: [], activity: [], base: null }
+    const cleared: Local = { goals: [], now: emptyNow(), revision: 0, tombstones: [], activity: [], base: null }
     origin.current = 'load'
     localRef.current = cleared
     setCorrupt(null)
@@ -176,6 +187,7 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
     if (sameHubContent(next, hub)) return
     const stored: Local = {
       goals: next.goals,
+      now: next.now,
       revision: current.revision,
       tombstones: next.tombstones,
       activity: next.activity,
@@ -195,6 +207,7 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
     if (unchanged) return
     const stored: Local = {
       goals: state.goals,
+      now: state.now,
       revision: state.revision,
       tombstones: state.tombstones,
       activity: state.activity,
@@ -324,6 +337,10 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
     const current = localRef.current
     const stored: Local = {
       goals: decision.state.goals,
+      now: pruneNow(
+        decision.state.now.updatedAt > current.now.updatedAt ? decision.state.now : current.now,
+        decision.state.goals,
+      ),
       revision: current.revision,
       tombstones: decision.state.tombstones,
       activity: decision.state.activity,
@@ -383,7 +400,7 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
       skipSave.current = false
       return
     }
-    const result = persistCache(local.goals, {
+    const result = persistCache(local.goals, local.now, {
       revision: local.revision,
       tombstones: local.tombstones,
       activity: local.activity,
@@ -544,8 +561,15 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
   )
 
   const updateGoal = useCallback(
-    (id: string, patch: Partial<Pick<Goal, 'title' | 'why' | 'targetDate' | 'archived'>>) => {
+    (id: string, patch: Partial<Pick<Goal, 'title' | 'why' | 'targetDate' | 'archived' | 'category' | 'priority' | 'nature'>>) => {
       commit((state) => upsertGoal(state, { id, ...patch }, 'app'), false)
+    },
+    [commit],
+  )
+
+  const setNow = useCallback(
+    (board: NowBoard) => {
+      commit((state) => setNowBoard(state, board, 'app'), false)
     },
     [commit],
   )
@@ -664,8 +688,8 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
   )
 
   const replaceGoals = useCallback(
-    (next: Goal[]) => {
-      commit((state) => importGoals(state, next, 'app'), false)
+    (next: Goal[], board?: NowBoard) => {
+      commit((state) => importGoals(state, next, 'app', new Date(), board), false)
     },
     [commit],
   )
@@ -673,6 +697,7 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
   const value = useMemo<Store>(
     () => ({
       goals: local.goals,
+      now: local.now,
       activity: local.activity,
       saveMessage,
       syncStatus: !desktopReady ? 'syncing' : settings.token ? syncStatus : 'local',
@@ -688,6 +713,7 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
       forgetFile,
       addGoal,
       updateGoal,
+      setNow,
       deleteGoal,
       addStep,
       updateStep,
@@ -701,6 +727,7 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
     }),
     [
       local.goals,
+      local.now,
       local.activity,
       saveMessage,
       desktopReady,
@@ -717,6 +744,7 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
       forgetFile,
       addGoal,
       updateGoal,
+      setNow,
       deleteGoal,
       addStep,
       updateStep,
@@ -741,6 +769,7 @@ function toHub(local: Local): HubState {
     revision: local.revision,
     updatedAt: local.activity.at(-1)?.at ?? new Date(0).toISOString(),
     goals: local.goals,
+    now: local.now,
     tombstones: local.tombstones,
     activity: local.activity,
   }
@@ -763,6 +792,7 @@ function snapshotFrom(local: Local): HubState {
     revision: stamp.revision,
     updatedAt: stamp.updatedAt,
     goals: local.goals,
+    now: local.now,
     tombstones: local.tombstones,
     activity: local.activity,
   }

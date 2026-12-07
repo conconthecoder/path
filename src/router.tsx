@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ComponentProps, type ReactNode } from 'react'
-import { hrefFor, parseHash, type Route } from './routes.ts'
+import { hrefFor, parseHash, redirectHash, type Route } from './routes.ts'
 
 type RouterValue = {
   route: Route
@@ -8,16 +8,25 @@ type RouterValue = {
 
 const RouterContext = createContext<RouterValue | null>(null)
 
+function routeFromLocation(): Route {
+  const next = redirectHash(window.location.hash)
+  if (next && window.location.hash !== next) {
+    window.history.replaceState(null, '', next)
+    return parseHash(next)
+  }
+  return parseHash(window.location.hash)
+}
+
 export function RouterProvider({ children }: { children: ReactNode }) {
-  const [route, setRoute] = useState<Route>(() => parseHash(window.location.hash))
+  const [route, setRoute] = useState<Route>(routeFromLocation)
 
   useEffect(() => {
-    const sync = () => setRoute(parseHash(window.location.hash))
-    window.addEventListener('hashchange', sync)
-    window.addEventListener('popstate', sync)
+    const apply = () => setRoute(routeFromLocation())
+    window.addEventListener('hashchange', apply)
+    window.addEventListener('popstate', apply)
     return () => {
-      window.removeEventListener('hashchange', sync)
-      window.removeEventListener('popstate', sync)
+      window.removeEventListener('hashchange', apply)
+      window.removeEventListener('popstate', apply)
     }
   }, [])
 

@@ -28,8 +28,17 @@ export function GoalCard({ goal }: { goal: Goal }) {
         <h2 className="text-[1.375rem] font-medium tracking-[-0.03em] text-balance break-words sm:text-[1.5rem]">
           {goal.title}
         </h2>
-        <p className="mt-1">
+        <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
           <SourceTag source={goal.source} />
+          {goal.category ? <span className="text-[12px] text-[#9a9a9a]">{goal.category}</span> : null}
+          {goal.priority !== 'none' ? (
+            <span className={goal.priority === 'high' ? 'text-[12px] text-white' : 'text-[12px] text-[#9a9a9a]'}>
+              {goal.priority === 'high' ? 'High' : goal.priority === 'medium' ? 'Medium' : 'Low'}
+            </span>
+          ) : null}
+          {goal.nature ? (
+            <span className="text-[12px] text-[#9a9a9a]">{goal.nature === 'practical' ? 'Practical' : 'Abstract'}</span>
+          ) : null}
         </p>
         {goal.why ? <p className="mt-2 text-[15px] leading-relaxed text-pretty text-[#9a9a9a]">{goal.why}</p> : null}
         <div className="mt-5">

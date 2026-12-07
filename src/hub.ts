@@ -10,13 +10,21 @@ import {
   arrangedSteps,
   createId,
   dependencyWouldCycle,
+  emptyNow,
   isIsoDate,
   moveItem,
   oneLine,
-  parseBackup,
+  parseDocument,
+  pruneNow,
   resolveSource,
+  sameNowSlots,
+  NATURES,
+  PRIORITIES,
   settledPositions,
   type Goal,
+  type Nature,
+  type NowBoard,
+  type Priority,
   type Step,
   type StepStatus,
 } from './model.ts'
@@ -75,6 +83,7 @@ export type HubState = {
   revision: number
   updatedAt: string
   goals: Goal[]
+  now: NowBoard
   tombstones: Tombstone[]
   activity: Activity[]
 }
@@ -84,6 +93,9 @@ export type GoalInput = {
   title?: string
   why?: string
   targetDate?: string | null
+  category?: string
+  priority?: Priority
+  nature?: Nature | null
   archived?: boolean
   source?: string
 }
@@ -126,6 +138,7 @@ export function emptyHub(now = new Date(0)): HubState {
     revision: 0,
     updatedAt: now.toISOString(),
     goals: [],
+    now: emptyNow(),
     tombstones: [],
     activity: [],
   }
@@ -138,12 +151,16 @@ export function sameHubContent(left: HubState, right: HubState): boolean {
 export function parseHubState(data: unknown): HubState {
   const record = objectRecord(data, 'State could not be read.')
   let goals: Goal[]
+  let nowBoard: NowBoard
   try {
-    goals = parseBackup({
+    const document = parseDocument({
       app: record.app ?? BACKUP_APP,
       version: typeof record.version === 'number' ? record.version : BACKUP_VERSION,
       goals: record.goals ?? [],
+      now: record.now,
     })
+    goals = document.goals
+    nowBoard = document.now
   } catch (error) {
     throw new HubError(400, error instanceof Error ? error.message : 'State could not be read.')
   }
@@ -154,6 +171,7 @@ export function parseHubState(data: unknown): HubState {
     revision: record.revision === undefined ? 0 : readRevision(record.revision),
     updatedAt: readTimestamp(record.updatedAt, new Date(0).toISOString()),
     goals,
+    now: nowBoard,
     tombstones: parseTombstones(record.tombstones),
     activity: parseActivity(record.activity),
   }
@@ -182,6 +200,9 @@ export function upsertGoal(
       title,
       why: oneLine(input.why ?? '', LIMITS.why),
       targetDate: readDate(input.targetDate),
+      category: oneLine(input.category ?? '', LIMITS.category),
+      priority: input.priority === undefined ? 'none' : readPriority(input.priority),
+      nature: input.nature === undefined ? null : readNature(input.nature),
       steps: [],
       archived: input.archived === true,
       createdAt: at,
@@ -208,6 +229,9 @@ export function upsertGoal(
     title,
     why: input.why === undefined ? existing.why : oneLine(input.why, LIMITS.why),
     targetDate: input.targetDate === undefined ? existing.targetDate : readDate(input.targetDate),
+    category: input.category === undefined ? existing.category : oneLine(input.category, LIMITS.category),
+    priority: input.priority === undefined ? existing.priority : readPriority(input.priority),
+    nature: input.nature === undefined ? existing.nature : readNature(input.nature),
     archived: input.archived === undefined ? existing.archived : input.archived,
     updatedAt: at,
     updatedBy: by,
@@ -218,7 +242,10 @@ export function upsertGoal(
     archivedChanged &&
     input.title === undefined &&
     input.why === undefined &&
-    input.targetDate === undefined
+    input.targetDate === undefined &&
+    input.category === undefined &&
+    input.priority === undefined &&
+    input.nature === undefined
   const action: ActivityAction = onlyArchive ? 'archive-goal' : 'upsert-goal'
   const defaultSummary = onlyArchive
     ? `${next.archived ? 'Archived' : 'Restored'} “${next.title}”`
@@ -429,7 +456,13 @@ export function arrangeGoalSteps(state: HubState, goalId: string, actor: string,
   return writeSteps(state, goal, steps, actor, now, `Arranged steps on “${goal.title}”`)
 }
 
-export function importGoals(state: HubState, incoming: readonly Goal[], actor: string, now = new Date()): HubState {
+export function importGoals(
+  state: HubState,
+  incoming: readonly Goal[],
+  actor: string,
+  now = new Date(),
+  board?: NowBoard,
+): HubState {
   assertWithinLimits(incoming)
   const by = resolveSource(actor)
   const at = now.toISOString()
@@ -471,7 +504,8 @@ export function importGoals(state: HubState, incoming: readonly Goal[], actor: s
     }
     return { ...stamped, updatedAt: at }
   })
-  if (sameHubContent({ ...state, goals, tombstones }, state)) return state
+  const nowBoard = pruneNow(board ? { ...board, updatedAt: at, updatedBy: by } : state.now, goals)
+  if (sameHubContent({ ...state, goals, tombstones, now: nowBoard }, state)) return state
   return commitChange(state, {
     at,
     actor: by,
@@ -481,7 +515,21 @@ export function importGoals(state: HubState, incoming: readonly Goal[], actor: s
     summary: 'Imported a backup',
     goals,
     tombstones,
+    now: nowBoard,
   })
+}
+
+export function setNowBoard(state: HubState, board: NowBoard, actor: string, now = new Date()): HubState {
+  const by = resolveSource(actor)
+  const at = now.toISOString()
+  const next = pruneNow({ ...board, updatedAt: at, updatedBy: by }, state.goals)
+  if (sameNowSlots(state.now, next)) return state
+  return {
+    ...state,
+    revision: state.revision + 1,
+    updatedAt: at,
+    now: { ...next, updatedAt: at, updatedBy: by },
+  }
 }
 
 export function replaceHub(current: HubState, incoming: HubState, now = new Date()): HubState {
@@ -491,6 +539,7 @@ export function replaceHub(current: HubState, incoming: HubState, now = new Date
     app: BACKUP_APP,
     version: BACKUP_VERSION,
     revision: current.revision,
+    now: pruneNow(incoming.now ?? emptyNow(), incoming.goals),
     tombstones: incoming.tombstones.slice(-TOMBSTONE_LIMIT),
     activity: incoming.activity.slice(-ACTIVITY_LIMIT),
   }
@@ -509,6 +558,7 @@ export function mergeHub(local: HubState, remote: HubState, base: HubState | nul
     revision: remote.revision,
     updatedAt: local.updatedAt > remote.updatedAt ? local.updatedAt : remote.updatedAt,
     goals,
+    now: mergeNow(local.now ?? emptyNow(), remote.now ?? emptyNow(), goals),
     tombstones: kept,
     activity: mergeActivity(local.activity, remote.activity),
   }
@@ -573,6 +623,7 @@ function commitChange(
     summary: string
     goals: Goal[]
     tombstones?: Tombstone[]
+    now?: NowBoard
   },
 ): HubState {
   const entry: Activity = {
@@ -584,14 +635,29 @@ function commitChange(
     stepId: change.stepId,
     summary: oneLine(change.summary, 180),
   }
+  const pruned = pruneNow(change.now ?? state.now, change.goals)
+  const nowChanged = !sameNowSlots(state.now, pruned)
   return {
     ...state,
     revision: state.revision + 1,
     updatedAt: change.at,
     goals: change.goals,
+    now: nowChanged ? { ...pruned, updatedAt: change.at, updatedBy: change.actor } : state.now,
     tombstones: (change.tombstones ?? state.tombstones).slice(-TOMBSTONE_LIMIT),
     activity: [...state.activity, entry].slice(-ACTIVITY_LIMIT),
   }
+}
+
+function mergeNow(local: NowBoard, remote: NowBoard, goals: readonly Goal[]): NowBoard {
+  const winner =
+    local.updatedAt > remote.updatedAt
+      ? local
+      : remote.updatedAt > local.updatedAt
+        ? remote
+        : local.updatedBy > remote.updatedBy
+          ? local
+          : remote
+  return pruneNow(winner, goals)
 }
 
 function mergeGoals(
@@ -640,6 +706,9 @@ function mergeGoal(
     title: mergeField(left.title, right.title, base?.title, winner),
     why: mergeField(left.why, right.why, base?.why, winner),
     targetDate: mergeField(left.targetDate, right.targetDate, base?.targetDate, winner),
+    category: mergeField(left.category, right.category, base?.category, winner),
+    priority: mergeField(left.priority, right.priority, base?.priority, winner),
+    nature: mergeField(left.nature, right.nature, base?.nature, winner),
     archived: mergeField(left.archived, right.archived, base?.archived, winner),
     source: mergeField(left.source, right.source, base?.source, winner),
     createdAt: left.createdAt < right.createdAt ? left.createdAt : right.createdAt,
@@ -846,6 +915,9 @@ function sameGoalContent(left: Goal, right: Goal): boolean {
     left.title === right.title &&
     left.why === right.why &&
     left.targetDate === right.targetDate &&
+    left.category === right.category &&
+    left.priority === right.priority &&
+    left.nature === right.nature &&
     left.archived === right.archived &&
     left.source === right.source &&
     left.steps.length === right.steps.length &&
@@ -879,6 +951,21 @@ function readId(value: string, label: string): string {
     throw new HubError(400, `${label} is missing or too long.`)
   }
   return trimmed
+}
+
+function readPriority(value: Priority): Priority {
+  if (!(PRIORITIES as readonly string[]).includes(value)) {
+    throw new HubError(400, 'Priority must be high, medium, low, or none.')
+  }
+  return value
+}
+
+function readNature(value: Nature | null): Nature | null {
+  if (value === null) return null
+  if (!(NATURES as readonly string[]).includes(value)) {
+    throw new HubError(400, 'Nature must be practical, abstract, or null.')
+  }
+  return value
 }
 
 function readDate(value: string | null | undefined): string | null {
@@ -981,7 +1068,7 @@ function objectRecord(value: unknown, message: string): Record<string, unknown> 
 }
 
 function pack(state: HubState): unknown {
-  return { goals: state.goals, tombstones: state.tombstones, activity: state.activity }
+  return { goals: state.goals, now: state.now, tombstones: state.tombstones, activity: state.activity }
 }
 
 function stable(value: unknown): string {

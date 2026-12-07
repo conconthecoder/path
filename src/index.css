@@ -141,9 +141,13 @@ body {
     max(4.5rem, env(safe-area-inset-bottom)) max(1.5rem, env(safe-area-inset-left));
 }
 
+.shell-wide {
+  width: min(100%, 72rem);
+}
+
 @media (min-width: 800px) {
   .shell {
-    padding-top: max(7.5rem, env(safe-area-inset-top));
+    padding-top: max(4.5rem, env(safe-area-inset-top));
     padding-bottom: max(6rem, env(safe-area-inset-bottom));
   }
 }

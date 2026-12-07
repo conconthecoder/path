@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { effectiveStatus, formatTarget, LIMITS, nextStep, progressOf } from '../model.ts'
+import { effectiveStatus, formatTarget, goalCategories, LIMITS, NATURES, nextStep, PRIORITIES, progressOf, type Nature, type Priority } from '../model.ts'
 import { useGoals } from '../goals.tsx'
 import { clearFocusStep, peekFocusStep } from '../focus.ts'
 import { hrefFor } from '../routes.ts'
@@ -12,6 +12,7 @@ import { StepList } from '../components/StepList.tsx'
 
 export function GoalView({ id, graph = false }: { id: string; graph?: boolean }) {
   const { goals, updateGoal, updateStep, deleteGoal, addStep } = useGoals()
+  const categories = goalCategories(goals)
   const { navigate } = useRoute()
   const goal = goals.find((item) => item.id === id)
   const addRef = useRef<HTMLInputElement>(null)
@@ -109,6 +110,69 @@ export function GoalView({ id, graph = false }: { id: string; graph?: boolean })
             ) : null}
           </div>
         </Field>
+      </div>
+      <div className="mt-8 grid gap-6">
+        <div>
+          <p className="text-[13px] text-[#9a9a9a]">Category</p>
+          <div className="mt-2">
+            <LineField
+              value={goal.category}
+              label="Category"
+              allowEmpty
+              placeholder="Add a category"
+              maxLength={LIMITS.category}
+              onCommit={(category) => updateGoal(goal.id, { category })}
+              className="border-transparent text-[16px] focus-visible:border-white/40 md:text-[16px]"
+            />
+          </div>
+          {categories.length > 0 ? (
+            <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2" role="group" aria-label="Existing categories">
+              {categories.map((name) => (
+                <button
+                  key={name}
+                  type="button"
+                  aria-pressed={goal.category === name}
+                  className={goal.category === name ? 'text-[14px] text-white' : 'text-[14px] text-[#6f6f6f] hover:text-white'}
+                  onClick={() => updateGoal(goal.id, { category: goal.category === name ? '' : name })}
+                >
+                  {name}
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
+        <div>
+          <p className="text-[13px] text-[#9a9a9a]">Priority</p>
+          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2" role="group" aria-label="Priority">
+            {PRIORITIES.map((priority) => (
+              <button
+                key={priority}
+                type="button"
+                aria-pressed={goal.priority === priority}
+                className={goal.priority === priority ? 'text-[14px] text-white' : 'text-[14px] text-[#6f6f6f] hover:text-white'}
+                onClick={() => updateGoal(goal.id, { priority })}
+              >
+                {priorityLabel(priority)}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div>
+          <p className="text-[13px] text-[#9a9a9a]">Nature</p>
+          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2" role="group" aria-label="Nature">
+            {NATURES.map((nature) => (
+              <button
+                key={nature}
+                type="button"
+                aria-pressed={goal.nature === nature}
+                className={goal.nature === nature ? 'text-[14px] text-white' : 'text-[14px] text-[#6f6f6f] hover:text-white'}
+                onClick={() => updateGoal(goal.id, { nature: goal.nature === nature ? null : nature })}
+              >
+                {natureLabel(nature)}
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
       <div className="mt-12">
         <Progress done={progress.done} total={progress.total} />
@@ -225,4 +289,15 @@ export function GoalView({ id, graph = false }: { id: string; graph?: boolean })
       />
     </div>
   )
+}
+
+function priorityLabel(priority: Priority): string {
+  if (priority === 'high') return 'High'
+  if (priority === 'medium') return 'Medium'
+  if (priority === 'low') return 'Low'
+  return 'None'
+}
+
+function natureLabel(nature: Nature): string {
+  return nature === 'practical' ? 'Practical' : 'Abstract'
 }

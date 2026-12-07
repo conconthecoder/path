@@ -1,0 +1,80 @@
+import { effectiveStatus, NOW_SECONDARY_LIMIT, type Goal, type NowBoard, type Step } from './model.ts'
+
+export function isFocusable(goal: Goal, step: Step): boolean {
+  if (goal.archived || step.status === 'done') return false
+  const status = effectiveStatus(step, goal.steps)
+  return status === 'in-progress' || status === 'not-started'
+}
+
+export function listFocusable(goals: readonly Goal[]): { goal: Goal; step: Step }[] {
+  const rows: { goal: Goal; step: Step }[] = []
+  for (const goal of goals) {
+    if (goal.archived) continue
+    for (const step of goal.steps) {
+      if (isFocusable(goal, step)) rows.push({ goal, step })
+    }
+  }
+  return rows
+}
+
+export function placedIds(board: NowBoard): Set<string> {
+  const ids = new Set<string>()
+  if (board.primary) ids.add(board.primary)
+  for (const id of board.secondary) ids.add(id)
+  return ids
+}
+
+export function addToNow(board: NowBoard, stepId: string, slot: 'primary' | 'secondary'): NowBoard {
+  const id = stepId.trim()
+  if (!id) return board
+  if (slot === 'primary') {
+    if (board.primary === id) return board
+    if (board.primary) return board
+    return { ...board, primary: id, secondary: board.secondary.filter((item) => item !== id) }
+  }
+  if (board.primary === id || board.secondary.includes(id)) return board
+  if (board.secondary.length >= NOW_SECONDARY_LIMIT) return board
+  return { ...board, secondary: [...board.secondary, id] }
+}
+
+export function promoteToPrimary(board: NowBoard, stepId: string): NowBoard {
+  const index = board.secondary.indexOf(stepId)
+  if (index === -1) return board
+  const secondary = board.secondary.slice()
+  if (board.primary) secondary[index] = board.primary
+  else secondary.splice(index, 1)
+  return { ...board, primary: stepId, secondary }
+}
+
+export function swapNow(board: NowBoard, leftId: string, rightId: string): NowBoard {
+  if (leftId === rightId) return board
+  const left = slotOf(board, leftId)
+  const right = slotOf(board, rightId)
+  if (!left || !right) return board
+  const secondary = board.secondary.slice()
+  let primary = board.primary
+  const place = (slot: Slot, id: string) => {
+    if (slot.kind === 'primary') primary = id
+    else secondary[slot.index] = id
+  }
+  place(left, rightId)
+  place(right, leftId)
+  return { ...board, primary, secondary }
+}
+
+export function removeFromNow(board: NowBoard, stepId: string): NowBoard {
+  if (board.primary !== stepId && !board.secondary.includes(stepId)) return board
+  return {
+    ...board,
+    primary: board.primary === stepId ? null : board.primary,
+    secondary: board.secondary.filter((id) => id !== stepId),
+  }
+}
+
+type Slot = { kind: 'primary' } | { kind: 'secondary'; index: number }
+
+function slotOf(board: NowBoard, id: string): Slot | null {
+  if (board.primary === id) return { kind: 'primary' }
+  const index = board.secondary.indexOf(id)
+  return index === -1 ? null : { kind: 'secondary', index }
+}

@@ -1,5 +1,5 @@
 import { parseHubState, type Activity, type HubState, type Tombstone } from './hub.ts'
-import { readBackup, toBackup, type Goal } from './model.ts'
+import { BACKUP_VERSION, emptyNow, readBackup, toBackup, type Goal, type NowBoard } from './model.ts'
 
 export const STORAGE_KEY = 'path.v1'
 
@@ -11,8 +11,8 @@ export type SyncMeta = {
 }
 
 export type LoadState =
-  | { kind: 'ready'; goals: Goal[]; meta: SyncMeta; migrated: boolean }
-  | { kind: 'memory'; goals: Goal[]; meta: SyncMeta; message: string }
+  | { kind: 'ready'; goals: Goal[]; now: NowBoard; meta: SyncMeta; migrated: boolean }
+  | { kind: 'memory'; goals: Goal[]; now: NowBoard; meta: SyncMeta; message: string }
   | { kind: 'corrupt'; raw: string; message: string }
 
 const memoryMessage = 'This browser is not storing data. Export a backup before you leave.'
@@ -27,11 +27,19 @@ export function loadState(): LoadState {
   try {
     raw = localStorage.getItem(STORAGE_KEY)
   } catch {
-    return { kind: 'memory', goals: [], meta: emptyMeta(), message: memoryMessage }
+    return { kind: 'memory', goals: [], now: emptyNow(), meta: emptyMeta(), message: memoryMessage }
   }
-  if (raw === null) return { kind: 'ready', goals: [], meta: emptyMeta(), migrated: false }
+  if (raw === null) return { kind: 'ready', goals: [], now: emptyNow(), meta: emptyMeta(), migrated: false }
   try {
-    return { kind: 'ready', goals: readBackup(raw), meta: readMeta(raw), migrated: storedVersion(raw) === 1 }
+    const document = readBackup(raw)
+    const version = storedVersion(raw)
+    return {
+      kind: 'ready',
+      goals: document.goals,
+      now: document.now,
+      meta: readMeta(raw),
+      migrated: version !== null && version < BACKUP_VERSION,
+    }
   } catch (error) {
     return {
       kind: 'corrupt',
@@ -41,13 +49,17 @@ export function loadState(): LoadState {
   }
 }
 
-export function persistGoals(goals: Goal[]): { ok: true } | { ok: false; message: string } {
-  return persistCache(goals, emptyMeta())
+export function persistGoals(goals: Goal[], now: NowBoard = emptyNow()): { ok: true } | { ok: false; message: string } {
+  return persistCache(goals, now, emptyMeta())
 }
 
-export function persistCache(goals: Goal[], meta: SyncMeta): { ok: true } | { ok: false; message: string } {
+export function persistCache(
+  goals: Goal[],
+  now: NowBoard,
+  meta: SyncMeta,
+): { ok: true } | { ok: false; message: string } {
   try {
-    const stored = toBackup(goals)
+    const stored = toBackup(goals, new Date(), now)
     delete stored.exportedAt
     localStorage.setItem(
       STORAGE_KEY,
@@ -126,8 +138,8 @@ export function downloadText(filename: string, text: string, type = 'application
   window.setTimeout(() => URL.revokeObjectURL(url), 1500)
 }
 
-export function downloadBackup(goals: Goal[]): void {
-  const json = `${JSON.stringify(toBackup(goals), null, 2)}\n`
+export function downloadBackup(goals: Goal[], now: NowBoard = emptyNow()): void {
+  const json = `${JSON.stringify(toBackup(goals, new Date(), now), null, 2)}\n`
   const day = new Date().toISOString().slice(0, 10)
   downloadText(`path-${day}.json`, json)
 }

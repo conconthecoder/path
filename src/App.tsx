@@ -4,8 +4,8 @@ import { Shell } from './components/Shell.tsx'
 import { ActivityView } from './views/ActivityView.tsx'
 import { ArchiveView } from './views/ArchiveView.tsx'
 import { GoalView } from './views/GoalView.tsx'
-import { HomeView } from './views/HomeView.tsx'
-import { MapView } from './views/MapView.tsx'
+import { GraphView } from './views/GraphView.tsx'
+import { GoalsView } from './views/HomeView.tsx'
 import { NowView } from './views/NowView.tsx'
 import { SettingsView } from './views/SettingsView.tsx'
 
@@ -30,8 +30,10 @@ function Routes() {
         <ArchiveView />
       ) : route.name === 'now' ? (
         <NowView />
-      ) : route.name === 'map' ? (
-        <MapView />
+      ) : route.name === 'graph' ? (
+        <GraphView />
+      ) : route.name === 'goals' || route.name === 'home' ? (
+        <GoalsView />
       ) : route.name === 'activity' ? (
         <ActivityView />
       ) : route.name === 'settings' ? (
@@ -39,7 +41,7 @@ function Routes() {
       ) : route.name === 'goal' ? (
         <GoalView id={route.id} graph={route.graph} />
       ) : (
-        <HomeView />
+        <NowView />
       )}
     </div>
   )

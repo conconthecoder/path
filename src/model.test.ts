@@ -13,6 +13,7 @@ import {
   moveItem,
   nextStep,
   parseBackup,
+  parseDocument,
   progressOf,
   readBackup,
   toBackup,
@@ -40,6 +41,9 @@ function goal(partial: Partial<Goal> & Pick<Goal, 'id' | 'title'>): Goal {
   return {
     why: '',
     targetDate: null,
+    category: '',
+    priority: 'none',
+    nature: null,
     steps: [],
     archived: false,
     createdAt: '2026-11-30T00:00:00.000Z',
@@ -134,12 +138,12 @@ describe('parseBackup', () => {
     ]
     const backup = toBackup(goals, new Date('2026-11-30T12:00:00.000Z'))
     expect(parseBackup(JSON.parse(JSON.stringify(backup)))).toEqual(goals)
-    expect(readBackup(`\uFEFF${JSON.stringify(backup)}`)).toEqual(goals)
+    expect(readBackup(`\uFEFF${JSON.stringify(backup)}`).goals).toEqual(goals)
   })
 
   it('rejects a file that is not a backup', () => {
     expect(() => parseBackup(null)).toThrow(/isn’t a Path backup/)
-    expect(() => parseBackup({ app: 'path', version: 3, goals: [] })).toThrow(/different version/)
+    expect(() => parseBackup({ app: 'path', version: 4, goals: [] })).toThrow(/different version/)
     expect(() => parseBackup({ app: 'other', version: 1, goals: [] })).toThrow(/isn’t a Path backup/)
     expect(() => readBackup('{')).toThrow(/isn’t a Path backup/)
   })
@@ -243,8 +247,54 @@ describe('parseBackup', () => {
       updatedBy: 'app',
     })
     expect(goals[0]?.steps[1]).toMatchObject({ status: 'not-started', dependsOn: ['a'], source: 'app' })
-    expect(goals[0]).toMatchObject({ source: 'app', updatedBy: 'app' })
-    expect(toBackup(goals).version).toBe(2)
+    expect(goals[0]).toMatchObject({ source: 'app', updatedBy: 'app', category: '', priority: 'none', nature: null })
+    expect(toBackup(goals).version).toBe(3)
+  })
+
+  it('migrates older backups with empty tags and an empty Now board', () => {
+    const migrated = parseDocument({
+      app: 'path',
+      version: 2,
+      goals: [
+        {
+          id: 'g',
+          title: 'Run',
+          steps: [{ id: 's', title: 'Go', status: 'done' }],
+        },
+      ],
+    })
+    expect(migrated.goals[0]).toMatchObject({ category: '', priority: 'none', nature: null })
+    expect(migrated.now).toMatchObject({ primary: null, secondary: [] })
+
+    const current = parseDocument({
+      app: 'path',
+      version: 3,
+      goals: [
+        {
+          id: 'g',
+          title: 'Run',
+          category: '  Health  ',
+          priority: 'high',
+          nature: 'practical',
+          steps: [
+            { id: 's', title: 'Go', status: 'in-progress' },
+            { id: 't', title: 'Rest', status: 'not-started' },
+          ],
+        },
+      ],
+      now: { primary: 's', secondary: ['t', 's', 'missing', 't', 'extra', 'another'], priority: 'nope' },
+    })
+    expect(current.goals[0]).toMatchObject({ category: 'Health', priority: 'high', nature: 'practical' })
+    expect(current.now.primary).toBe('s')
+    expect(current.now.secondary).toEqual(['t'])
+
+    const unknown = parseDocument({
+      app: 'path',
+      version: 1,
+      goals: [{ id: 'g', title: 'Run', priority: 'urgent', nature: 'poetic', steps: [] }],
+    })
+    expect(unknown.goals[0]?.priority).toBe('none')
+    expect(unknown.goals[0]?.nature).toBeNull()
   })
 })
 

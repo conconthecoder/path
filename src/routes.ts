@@ -1,32 +1,40 @@
 export type Route =
-  | { name: 'home' }
-  | { name: 'archive' }
   | { name: 'now' }
-  | { name: 'map' }
+  | { name: 'goals' }
+  | { name: 'home' }
+  | { name: 'graph' }
+  | { name: 'archive' }
   | { name: 'activity' }
   | { name: 'settings' }
   | { name: 'goal'; id: string; graph?: boolean }
 
 export function parseHash(hash: string): Route {
   const path = (hash.startsWith('#') ? hash.slice(1) : hash) || '/'
-  if (path === '/' || path === '') return { name: 'home' }
+  if (path === '/' || path === '' || path === '/now') return { name: 'now' }
+  if (path === '/goals' || path === '/home') return { name: 'goals' }
+  if (path === '/graph' || path === '/map') return { name: 'graph' }
   if (path === '/archive') return { name: 'archive' }
-  if (path === '/now') return { name: 'now' }
-  if (path === '/map') return { name: 'map' }
   if (path === '/activity') return { name: 'activity' }
   if (path === '/settings') return { name: 'settings' }
   const match = /^\/goal\/([^/]+)(?:\/(graph))?$/.exec(path)
   if (match?.[1]) return { name: 'goal', id: decodeURIComponent(match[1]), graph: match[2] === 'graph' }
-  return { name: 'home' }
+  return { name: 'now' }
 }
 
 export function hrefFor(route: Route): string {
-  if (route.name === 'home') return '#/'
-  if (route.name === 'archive') return '#/archive'
   if (route.name === 'now') return '#/now'
-  if (route.name === 'map') return '#/map'
+  if (route.name === 'home' || route.name === 'goals') return '#/goals'
+  if (route.name === 'graph') return '#/graph'
+  if (route.name === 'archive') return '#/archive'
   if (route.name === 'activity') return '#/activity'
   if (route.name === 'settings') return '#/settings'
   const id = encodeURIComponent(route.id)
   return route.graph ? `#/goal/${id}/graph` : `#/goal/${id}`
+}
+
+export function redirectHash(hash: string): string | null {
+  const path = (hash.startsWith('#') ? hash.slice(1) : hash) || '/'
+  if (path === '/map') return '#/graph'
+  if (path === '/home') return '#/goals'
+  return null
 }

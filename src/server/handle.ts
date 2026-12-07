@@ -1,4 +1,4 @@
-import { CapacityError, STEP_STATUSES, resolveSource, type StepStatus } from '../model.ts'
+import { CapacityError, NATURES, PRIORITIES, STEP_STATUSES, resolveSource, type Nature, type Priority, type StepStatus } from '../model.ts'
 import {
   ACTIVITY_LIMIT,
   HubError,
@@ -237,6 +237,22 @@ function goalInput(body: Record<string, unknown>): GoalInput {
   if (body.archived !== undefined) {
     if (typeof body.archived !== 'boolean') throw new HubError(400, 'Archived must be true or false.')
     input.archived = body.archived
+  }
+  if (body.category !== undefined) {
+    if (typeof body.category !== 'string') throw new HubError(400, 'Category must be a string.')
+    input.category = body.category
+  }
+  if (body.priority !== undefined) {
+    if (typeof body.priority !== 'string' || !(PRIORITIES as readonly string[]).includes(body.priority)) {
+      throw new HubError(400, 'Priority must be high, medium, low, or none.')
+    }
+    input.priority = body.priority as Priority
+  }
+  if (body.nature !== undefined) {
+    if (body.nature !== null && (typeof body.nature !== 'string' || !(NATURES as readonly string[]).includes(body.nature))) {
+      throw new HubError(400, 'Nature must be practical, abstract, or null.')
+    }
+    input.nature = body.nature as Nature | null
   }
   if (typeof body.source === 'string') input.source = body.source
   return input
