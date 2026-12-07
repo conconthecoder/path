@@ -208,7 +208,9 @@ Actions: `upsert-goal`, `upsert-step`, `set-status`, `archive-goal`, `delete-goa
 
 ## CLI
 
-`scripts/path-cli.mjs` is Node with no dependencies, for T3 Code and other bots.
+`scripts/path-cli.mjs` is for T3 Code and other bots. It reads the app’s merge code, so run it from a checkout of this repo on Node 22 or newer.
+
+`PATH_API_URL` defaults to `https://path-sage.vercel.app`. The token is `PATH_API_TOKEN`, or the trimmed contents of `~/.config/path/token` when that variable is unset. `PATH_SOURCE` is optional and defaults to `agent:cli`.
 
 ```bash
 export PATH_API_URL=https://path-sage.vercel.app
@@ -217,15 +219,50 @@ export PATH_SOURCE=agent:t3   # optional, default agent:cli
 
 node scripts/path-cli.mjs list
 node scripts/path-cli.mjs list --json
+node scripts/path-cli.mjs pull
+node scripts/path-cli.mjs push
+node scripts/path-cli.mjs pull --file ~/Path/path.json
 node scripts/path-cli.mjs add-goal --title "Ship the clinic flow" --why "so the week has an end" --date 2026-12-20 --source agent:t3
 node scripts/path-cli.mjs add-step --goal GOAL_ID --title "Call the clinic" --source agent:t3
 node scripts/path-cli.mjs set-status --goal GOAL_ID --step STEP_ID --status done --source agent:grokbot
 ```
 
-`list` prints text. `--json` prints the hub. The other commands print JSON with the new id. Failures go to stderr and exit 1.
+`list` prints text. `--json` prints the hub. `pull` and `push` use `~/Path/path.json` unless `--file` is set. The other commands print JSON with the new id. Failures go to stderr and exit 1.
+
+`pull` downloads `GET /api/state` and writes it pretty-printed. If that would replace a different document, or a file that is not valid JSON, the previous bytes are copied to `path.json.bak` first.
+
+`push` reads that file and uploads it. The same `revision` replaces the hub, so a hand edit is kept. A different revision is merged, then sent with `If-Match`. A `409` is read and merged again. Invalid JSON is not uploaded, and the file is left unchanged. After a successful push, the file is rewritten with the hub’s reply.
+
+## Local file
+
+The file is the hub document from `GET /api/state`:
+
+```json
+{
+  "app": "path",
+  "version": 2,
+  "revision": 3,
+  "updatedAt": "2026-12-01T00:00:00.000Z",
+  "goals": [],
+  "tombstones": [],
+  "activity": []
+}
+```
+
+`version` is `2`, the same backup version the app already writes. `revision` is the hub revision the file was written from. `updatedAt` is the hub time. Goals and steps use the shapes above.
+
+In Chrome or Edge, including a Chrome app in the Dock, open Sync and choose **Link local file** (or **Choose existing**). The suggested name is `path.json`. The browser stores the file handle in this profile. Path writes the file about half a second after a change. When the window opens or comes back to the front, Path reads it. A higher `revision`, or the same revision with a later `updatedAt`, replaces this browser’s copy and is pushed to the hub. Invalid JSON is left untouched, and Path shows a short notice. If the browser asks again, use **Reconnect file**. Safari cannot link a file this way.
+
+Point the link at `~/Path/path.json` if the CLI should read the same file.
+
+The Mac menu bar app does not write this file. On launch it reads `~/.config/path/token` (one line, trimmed) and uses `https://path-sage.vercel.app`, so sync starts without pasting the token. If that file is missing, paste the token as before.
+
+## Setup link
+
+Sync can copy a link like `https://path-sage.vercel.app/#/settings?key=...`. Opening it saves the token, starts sync, and removes the key from the address bar. The link contains the token. Anyone who opens it can read and change Path.
 
 ## App sync
 
-In Path, open Sync and paste the token once. It is stored in this browser under `path.settings.v1`, not in a backup. Leave the API URL blank on the deployed site. Set it only when the app is running somewhere else and should talk to production.
+In Path, open Sync and paste the token once, open a setup link, or use the Mac app with `~/.config/path/token`. A pasted token is stored in this browser under `path.settings.v1`, not in a backup. The Mac token stays in that file and is not copied into the backup. Leave the API URL blank on the deployed site. Set it only when the app is running somewhere else and should talk to production.
 
 Without a token, Path stays local-only, as before. With a token, the browser keeps `localStorage` (`path.v1`) as the offline copy, pulls on open, focus, and about every 30 seconds, and pushes local edits. Goals and steps are merged by id. Different fields can both survive. The same field uses the newer `updatedAt`. Deletes win unless a later edit brings the item back.

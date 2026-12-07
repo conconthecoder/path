@@ -1,18 +1,36 @@
 import { useEffect, useId, useState, type FormEvent } from 'react'
 import { Field, QuietInput, SolidButton, TextButton } from '../components/bits.tsx'
 import { DESKTOP_SHORTCUT, MAC_APP_RELEASE_URL, useDesktopHint } from '../desktop-app.ts'
-import { useGoals } from '../goals.tsx'
+import { useGoals, type FileLink } from '../goals.tsx'
+import { localFileSupported } from '../local-file.ts'
 import { Link } from '../router.tsx'
 import { hrefFor } from '../routes.ts'
+import { setupLink } from '../setup-link.ts'
 
 export function SettingsView() {
-  const { syncSettings, saveSyncSettings, syncStatus, syncMessage } = useGoals()
+  const {
+    syncSettings,
+    syncFromMac,
+    saveSyncSettings,
+    syncStatus,
+    syncMessage,
+    fileLink,
+    fileNotice,
+    linkNewFile,
+    linkExistingFile,
+    reconnectFile,
+    forgetFile,
+  } = useGoals()
   const [token, setToken] = useState(syncSettings.token)
   const [apiUrl, setApiUrl] = useState(syncSettings.apiUrl)
   const [saved, setSaved] = useState(false)
+  const [copied, setCopied] = useState(false)
   const tokenId = useId()
   const urlId = useId()
+  const linkId = useId()
   const desktopHint = useDesktopHint()
+  const fileAccess = localFileSupported()
+  const setup = syncSettings.token ? setupLink(window.location.origin, syncSettings.token) : ''
 
   useEffect(() => {
     document.title = 'Sync · Path'
@@ -30,9 +48,16 @@ export function SettingsView() {
         All goals
       </Link>
       <h1 className="mt-8 text-[1.75rem] font-medium tracking-[-0.03em]">Sync</h1>
-      <p className="mt-3 max-w-sm text-[15px] leading-relaxed text-[#9a9a9a]">
-        Paste the Path token once. It stays in this browser. Without it, goals stay on this device only.
-      </p>
+      {syncFromMac ? (
+        <p className="mt-3 max-w-sm text-[15px] leading-relaxed text-[#9a9a9a]">
+          Sync is on from ~/.config/path/token on this Mac. Remove that file to paste a token instead.
+        </p>
+      ) : (
+        <p className="mt-3 max-w-sm text-[15px] leading-relaxed text-[#9a9a9a]">
+          Paste the Path token once. It stays in this browser. Without it, goals stay on this device only.
+        </p>
+      )}
+      {syncFromMac ? null : (
       <form onSubmit={submit} className="mt-12 grid gap-8">
         <Field label="Token" htmlFor={tokenId}>
           <QuietInput
@@ -79,17 +104,117 @@ export function SettingsView() {
           ) : null}
         </div>
       </form>
+      )}
       <p className="mt-10 text-[14px] text-[#9a9a9a]" role="status">
         {saved ? 'Saved. ' : ''}
         {statusLine(syncStatus, syncSettings.token !== '')}
         {syncMessage ? ` ${syncMessage}` : ''}
       </p>
+      {setup ? (
+        <div className="mt-16 grid gap-3">
+          <h2 className="text-[13px] text-[#9a9a9a]">Setup link</h2>
+          <p className="max-w-sm text-[13px] leading-relaxed text-[#6f6f6f]">
+            This link contains the token. Anyone who opens it can read and change Path.
+          </p>
+          <QuietInput id={linkId} readOnly value={setup} aria-label="Setup link" onFocus={(event) => event.target.select()} />
+          <TextButton
+            type="button"
+            onClick={() => {
+              void navigator.clipboard.writeText(setup).then(
+                () => setCopied(true),
+                () => setCopied(false),
+              )
+            }}
+          >
+            {copied ? 'Copied' : 'Copy link'}
+          </TextButton>
+        </div>
+      ) : null}
+      <LocalFile
+        supported={fileAccess}
+        link={fileLink}
+        notice={fileNotice}
+        onCreate={() => void linkNewFile()}
+        onOpen={() => void linkExistingFile()}
+        onReconnect={() => void reconnectFile()}
+        onForget={() => void forgetFile()}
+      />
       {desktopHint === 'mac-download' ? (
         <p className="mt-16 max-w-sm text-[13px] leading-relaxed text-[#6f6f6f]">
           A Mac menu-bar app is available, with {DESKTOP_SHORTCUT} to show or hide.{' '}
           <a href={MAC_APP_RELEASE_URL} target="_blank" rel="noreferrer" className="text-[#9a9a9a] hover:text-white">
             Latest release
           </a>
+        </p>
+      ) : null}
+    </div>
+  )
+}
+
+function LocalFile({
+  supported,
+  link,
+  notice,
+  onCreate,
+  onOpen,
+  onReconnect,
+  onForget,
+}: {
+  supported: boolean
+  link: FileLink | null
+  notice: string | null
+  onCreate: () => void
+  onOpen: () => void
+  onReconnect: () => void
+  onForget: () => void
+}) {
+  if (!supported) {
+    return (
+      <p className="mt-16 max-w-sm text-[13px] leading-relaxed text-[#6f6f6f]">
+        A local file can be linked in Chrome or Edge.
+      </p>
+    )
+  }
+  return (
+    <div className="mt-16">
+      <h2 className="text-[13px] text-[#9a9a9a]">Local file</h2>
+      {link?.permission === 'granted' ? (
+          <>
+            <p className="mt-3 max-w-sm text-[15px] leading-relaxed text-[#9a9a9a]">
+              {link.name} is updated when Path changes. A newer revision, or the same revision with a later time, is
+              picked up when you come back.
+            </p>
+            <TextButton type="button" onClick={onForget}>
+              Disconnect
+            </TextButton>
+          </>
+        ) : link ? (
+          <>
+            <p className="mt-3 max-w-sm text-[15px] leading-relaxed text-[#9a9a9a]">
+              Path needs permission to use {link.name} again.
+            </p>
+            <TextButton type="button" onClick={onReconnect}>
+              Reconnect file
+            </TextButton>
+          </>
+        ) : (
+          <>
+            <p className="mt-3 max-w-sm text-[15px] leading-relaxed text-[#9a9a9a]">
+              Link a path.json file on this computer. Path writes it when goals change.
+            </p>
+            <div className="flex items-center gap-8">
+              <TextButton type="button" onClick={onCreate}>
+                Link local file
+              </TextButton>
+              <TextButton type="button" onClick={onOpen}>
+                Choose existing
+              </TextButton>
+            </div>
+          </>
+        )}
+      {notice ? (
+        <p role="status" className="mt-4 text-[13px] leading-relaxed text-[#9a9a9a]">
+          {notice}
         </p>
       ) : null}
     </div>

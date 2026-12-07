@@ -1,7 +1,13 @@
 #!/usr/bin/env node
 
-const origin = (process.env.PATH_API_URL ?? '').trim().replace(/\/$/, '').replace(/\/api$/, '')
-const token = process.env.PATH_API_TOKEN ?? ''
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { formatHubFile, parseHubFile, planFilePush, shouldBackup } from '../src/file-sync.ts'
+
+const origin =
+  (process.env.PATH_API_URL ?? '').trim().replace(/\/$/, '').replace(/\/api$/, '') || 'https://path-sage.vercel.app'
+const token = (process.env.PATH_API_TOKEN ?? '').trim() || readConfigToken()
 const defaultSource = (process.env.PATH_SOURCE ?? 'agent:cli').trim() || 'agent:cli'
 const [command, ...argv] = process.argv.slice(2)
 const flags = parseFlags(argv)
@@ -9,6 +15,14 @@ const flags = parseFlags(argv)
 function fail(message) {
   process.stderr.write(`${message}\n`)
   process.exit(1)
+}
+
+function readConfigToken() {
+  try {
+    return readFileSync(join(homedir(), '.config', 'path', 'token'), 'utf8').trim()
+  } catch {
+    return ''
+  }
 }
 
 function parseFlags(args) {
@@ -31,17 +45,23 @@ function source() {
   return flags.source || defaultSource
 }
 
-async function api(method, path, body) {
+function filePath() {
+  if (!flags.file || flags.file === 'true') return join(homedir(), 'Path', 'path.json')
+  return flags.file
+}
+
+async function request(method, path, { body, match, raw } = {}) {
   let response
   try {
     response = await fetch(`${origin}${path}`, {
       method,
       headers: {
         authorization: `Bearer ${token}`,
-        'x-path-source': source(),
-        ...(body ? { 'content-type': 'application/json' } : {}),
+        ...(raw ? {} : { 'x-path-source': source() }),
+        ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+        ...(match != null ? { 'if-match': `"${match}"` } : {}),
       },
-      body: body ? JSON.stringify({ ...body, source: source() }) : undefined,
+      body: body === undefined ? undefined : JSON.stringify(raw ? body : { ...body, source: source() }),
     })
   } catch {
     fail('Couldn’t reach Path. Check PATH_API_URL.')
@@ -55,11 +75,36 @@ async function api(method, path, body) {
       fail('Path did not return JSON. Check PATH_API_URL.')
     }
   }
-  if (!response.ok) {
-    const message = parsed && typeof parsed.error === 'string' ? parsed.error : `Path returned ${response.status}.`
+  return { status: response.status, body: parsed }
+}
+
+async function api(method, path, body) {
+  const result = await request(method, path, { body })
+  if (result.status >= 400) {
+    const message = result.body && typeof result.body.error === 'string' ? result.body.error : `Path returned ${result.status}.`
     fail(message)
   }
-  return parsed
+  return result.body
+}
+
+function hubFrom(value) {
+  const parsed = parseHubFile(JSON.stringify(value ?? null))
+  if (!parsed.ok) fail(parsed.message)
+  return parsed.state
+}
+
+function writeHubFile(file, state) {
+  const text = formatHubFile(state)
+  let existing = null
+  if (existsSync(file)) existing = readFileSync(file, 'utf8')
+  if (shouldBackup(existing, state)) {
+    copyFileSync(file, `${file}.bak`)
+    process.stdout.write(`Backed up the previous file to ${file}.bak\n`)
+  }
+  mkdirSync(dirname(file), { recursive: true })
+  const tmp = `${file}.tmp`
+  writeFileSync(tmp, text)
+  renameSync(tmp, file)
 }
 
 function printList(state) {
@@ -81,10 +126,56 @@ function printList(state) {
   }
 }
 
+async function pull() {
+  const state = hubFrom(await api('GET', '/api/state'))
+  const file = filePath()
+  writeHubFile(file, state)
+  process.stdout.write(`${file}\nrevision ${state.revision}\n`)
+}
+
+async function push() {
+  const file = filePath()
+  if (!existsSync(file)) fail(`No file at ${file}.`)
+  const text = readFileSync(file, 'utf8')
+  const parsed = parseHubFile(text)
+  if (!parsed.ok) fail(`${file} is not valid JSON. Left it unchanged. ${parsed.message}`)
+  let remote = hubFrom(await api('GET', '/api/state'))
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const plan = planFilePush(parsed.state, remote, null)
+    if (!plan.push) {
+      writeHubFile(file, remote)
+      process.stdout.write(`Already up to date.\nrevision ${remote.revision}\n`)
+      return
+    }
+    const result = await request('PUT', '/api/state', { body: plan.state, match: remote.revision, raw: true })
+    if (result.status === 409 && result.body && typeof result.body === 'object' && result.body.state) {
+      remote = hubFrom(result.body.state)
+      continue
+    }
+    if (result.status >= 400) {
+      const message = result.body && typeof result.body.error === 'string' ? result.body.error : `Path returned ${result.status}.`
+      fail(message)
+    }
+    const saved = hubFrom(result.body)
+    writeHubFile(file, saved)
+    process.stdout.write(`${file}\nrevision ${saved.revision}\n`)
+    return
+  }
+  fail('The hub kept changing. Read it again and retry.')
+}
+
 async function main() {
-  if (!origin || !token) fail('Set PATH_API_URL and PATH_API_TOKEN.')
+  if (!token) fail('Set PATH_API_TOKEN or write ~/.config/path/token.')
   if (command === 'list') {
     printList(await api('GET', '/api/state'))
+    return
+  }
+  if (command === 'pull') {
+    await pull()
+    return
+  }
+  if (command === 'push') {
+    await push()
     return
   }
   if (command === 'add-goal') {
@@ -127,6 +218,8 @@ async function main() {
   }
   fail(`Usage:
   node scripts/path-cli.mjs list [--json]
+  node scripts/path-cli.mjs pull [--file ~/Path/path.json]
+  node scripts/path-cli.mjs push [--file ~/Path/path.json]
   node scripts/path-cli.mjs add-goal --title "..." [--why "..."] [--date YYYY-MM-DD] [--source agent:t3]
   node scripts/path-cli.mjs add-step --goal <id> --title "..." [--source agent:t3]
   node scripts/path-cli.mjs set-status --goal <id> --step <id> --status done [--source agent:grokbot]`)

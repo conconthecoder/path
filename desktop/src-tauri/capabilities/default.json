@@ -1,6 +1,6 @@
 {
   "identifier": "desktop-main",
-  "description": "The live Path site may hide its own window on Escape. Nothing else.",
+  "description": "The live Path site may hide its own window on Escape and read the local token.",
   "windows": ["main"],
   "remote": {
     "urls": [
@@ -9,5 +9,5 @@
       "https://path-sage.vercel.app/*"
     ]
   },
-  "permissions": ["allow-hide-window"]
+  "permissions": ["allow-hide-window", "allow-desktop-config"]
 }

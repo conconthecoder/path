@@ -1,0 +1,9 @@
+[[permission]]
+identifier = "allow-desktop-config"
+description = "Lets the Path page read the token from ~/.config/path/token."
+commands.allow = ["desktop_config"]
+
+[[permission]]
+identifier = "deny-desktop-config"
+description = "Denies reading the local Path token from the page."
+commands.deny = ["desktop_config"]
