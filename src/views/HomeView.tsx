@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useGoals, type SyncStatus } from '../goals.tsx'
+import { SYNC_ATTENTION } from '../sync-once.ts'
 import { goalCategories, type Nature, type Priority } from '../model.ts'
 import { GoalCard } from '../components/GoalCard.tsx'
 import { GoalComposer } from '../components/GoalComposer.tsx'
@@ -164,5 +165,5 @@ function storageLine(status: SyncStatus, enabled: boolean): string {
   if (status === 'syncing') return 'Stored in this browser. Syncing.'
   if (status === 'synced') return 'Stored in this browser. Synced.'
   if (status === 'offline') return 'Stored in this browser. Sync resumes when you’re online.'
-  return 'Stored in this browser. Sync didn’t finish.'
+  return `Stored in this browser. ${SYNC_ATTENTION}`
 }

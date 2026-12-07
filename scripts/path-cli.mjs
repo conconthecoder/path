@@ -3,7 +3,9 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { formatHubFile, parseHubFile, planFilePush, shouldBackup } from '../src/file-sync.ts'
+import { formatHubFile, parseHubFile, shouldBackup } from '../src/file-sync.ts'
+import { createRequestBudget } from '../src/sync-budget.ts'
+import { syncHaltMessage, syncOnce } from '../src/sync-once.ts'
 
 const origin =
   (process.env.PATH_API_URL ?? '').trim().replace(/\/$/, '').replace(/\/api$/, '') || 'https://path-sage.vercel.app'
@@ -50,7 +52,53 @@ function filePath() {
   return flags.file
 }
 
+function stampPath() {
+  return join(homedir(), '.config', 'path', 'sync-requests.json')
+}
+
+function loadStamps() {
+  try {
+    const parsed = JSON.parse(readFileSync(stampPath(), 'utf8'))
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter((item) => typeof item === 'number' && Number.isFinite(item))
+  } catch {
+    return []
+  }
+}
+
+function saveStamps(stamps) {
+  try {
+    mkdirSync(dirname(stampPath()), { recursive: true })
+    writeFileSync(stampPath(), JSON.stringify(stamps))
+  } catch {
+    // The per-process cap still applies when the config directory cannot be written.
+  }
+}
+
+function takeCliBudget() {
+  const budget = createRequestBudget()
+  budget.restore(loadStamps())
+  const decision = budget.take(Date.now())
+  saveStamps(budget.snapshot())
+  return decision
+}
+
+function halt(status, reason, at = new Date().toISOString()) {
+  process.stderr.write(`${syncHaltMessage({ status, at, reason })}\n`)
+  process.exit(1)
+}
+
+function errorMessage(result, fallback) {
+  if (result.network) return 'Couldn’t reach Path.'
+  if (result.body && typeof result.body.error === 'string') return result.body.error
+  if (result.status === 409) return 'The hub changed.'
+  if (result.status === 429) return 'Too many requests.'
+  return fallback
+}
+
 async function request(method, path, { body, match, raw } = {}) {
+  const decision = takeCliBudget()
+  if (!decision.ok) return { status: 429, body: { error: 'Too many sync requests.' }, network: false }
   let response
   try {
     response = await fetch(`${origin}${path}`, {
@@ -64,7 +112,7 @@ async function request(method, path, { body, match, raw } = {}) {
       body: body === undefined ? undefined : JSON.stringify(raw ? body : { ...body, source: source() }),
     })
   } catch {
-    fail('Couldn’t reach Path. Check PATH_API_URL.')
+    return { status: null, body: null, network: true }
   }
   const text = await response.text()
   let parsed = null
@@ -75,14 +123,13 @@ async function request(method, path, { body, match, raw } = {}) {
       fail('Path did not return JSON. Check PATH_API_URL.')
     }
   }
-  return { status: response.status, body: parsed }
+  return { status: response.status, body: parsed, network: false }
 }
 
 async function api(method, path, body) {
   const result = await request(method, path, { body })
-  if (result.status >= 400) {
-    const message = result.body && typeof result.body.error === 'string' ? result.body.error : `Path returned ${result.status}.`
-    fail(message)
+  if (result.network || (result.status !== null && result.status >= 400)) {
+    halt(result.status, errorMessage(result, `Path returned ${result.status}.`))
   }
   return result.body
 }
@@ -139,29 +186,36 @@ async function push() {
   const text = readFileSync(file, 'utf8')
   const parsed = parseHubFile(text)
   if (!parsed.ok) fail(`${file} is not valid JSON. Left it unchanged. ${parsed.message}`)
-  let remote = hubFrom(await api('GET', '/api/state'))
-  for (let attempt = 0; attempt < 4; attempt += 1) {
-    const plan = planFilePush(parsed.state, remote, null)
-    if (!plan.push) {
-      writeHubFile(file, remote)
-      process.stdout.write(`Already up to date.\nrevision ${remote.revision}\n`)
-      return
-    }
-    const result = await request('PUT', '/api/state', { body: plan.state, match: remote.revision, raw: true })
-    if (result.status === 409 && result.body && typeof result.body === 'object' && result.body.state) {
-      remote = hubFrom(result.body.state)
-      continue
-    }
-    if (result.status >= 400) {
-      const message = result.body && typeof result.body.error === 'string' ? result.body.error : `Path returned ${result.status}.`
-      fail(message)
-    }
-    const saved = hubFrom(result.body)
-    writeHubFile(file, saved)
-    process.stdout.write(`${file}\nrevision ${saved.revision}\n`)
+  const result = await syncOnce({
+    local: parsed.state,
+    base: null,
+    heldFile: parsed.state,
+    at: new Date().toISOString(),
+    pull: async () => {
+      const loaded = await request('GET', '/api/state')
+      if (loaded.network || (loaded.status !== null && loaded.status >= 400)) {
+        return { ok: false, status: loaded.status, message: errorMessage(loaded, 'Couldn’t read Path.') }
+      }
+      return { ok: true, notModified: false, state: hubFrom(loaded.body) }
+    },
+    push: async (state, revision) => {
+      const saved = await request('PUT', '/api/state', { body: state, match: revision, raw: true })
+      if (saved.network || (saved.status !== null && saved.status >= 400)) {
+        return { ok: false, status: saved.status, message: errorMessage(saved, 'Couldn’t save to Path.') }
+      }
+      return { ok: true, state: hubFrom(saved.body) }
+    },
+  })
+  if (!result.ok) {
+    process.stderr.write(`${syncHaltMessage(result.problem)}\n`)
+    process.exit(1)
+  }
+  writeHubFile(file, result.state)
+  if (!result.pushed) {
+    process.stdout.write(`Already up to date.\nrevision ${result.state.revision}\n`)
     return
   }
-  fail('The hub kept changing. Read it again and retry.')
+  process.stdout.write(`${file}\nrevision ${result.state.revision}\n`)
 }
 
 async function main() {

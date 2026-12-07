@@ -48,7 +48,7 @@ export function nodeHandler(fallbackPath: string, load: () => HandlerDeps) {
     res.status(response.status)
     for (const [key, value] of Object.entries(response.headers)) res.setHeader(key, value)
     if (response.etag) res.setHeader('etag', response.etag)
-    if (response.status === 204) {
+    if (response.status === 204 || response.status === 304) {
       res.end()
       return
     }

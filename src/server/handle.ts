@@ -1,4 +1,5 @@
 import { CapacityError, NATURES, PRIORITIES, STEP_STATUSES, resolveSource, type Nature, type Priority, type StepStatus } from '../model.ts'
+import { hashKey, type RateLimiter } from './rate-limit.ts'
 import {
   ACTIVITY_LIMIT,
   HubError,
@@ -35,18 +36,25 @@ export type ApiResponse = {
 export type HandlerDeps = {
   store: BlobStore
   token: string | undefined
+  rateLimit?: RateLimiter
+  now?: () => number
 }
 
 const CORS: Record<string, string> = {
   'access-control-allow-origin': '*',
   'access-control-allow-methods': 'GET, POST, PUT, DELETE, OPTIONS',
-  'access-control-allow-headers': 'Authorization, Content-Type, If-Match, X-Path-Source',
-  'access-control-expose-headers': 'ETag',
+  'access-control-allow-headers': 'Authorization, Content-Type, If-Match, If-None-Match, X-Path-Source',
+  'access-control-expose-headers': 'ETag, Retry-After',
   'cache-control': 'no-store',
 }
 
 export async function handleApi(req: ApiRequest, deps: HandlerDeps): Promise<ApiResponse> {
-  if (req.method.toUpperCase() === 'OPTIONS') return json(204, null)
+  const method = req.method.toUpperCase()
+  if (method === 'OPTIONS') return json(204, null)
+  const limited = deps.rateLimit?.(clientKey(req), method === 'GET' || method === 'HEAD' ? 'read' : 'write', deps.now?.() ?? Date.now())
+  if (limited && !limited.ok) {
+    return json(429, { error: 'Too many requests.' }, undefined, { 'retry-after': String(limited.retryAfter) })
+  }
   try {
     const denied = authorize(req, deps.token)
     if (denied) return denied
@@ -65,7 +73,7 @@ export async function handleApi(req: ApiRequest, deps: HandlerDeps): Promise<Api
 async function route(req: ApiRequest, store: BlobStore): Promise<ApiResponse> {
   const method = req.method.toUpperCase()
   const path = req.path.replace(/\/$/, '') || '/'
-  if (method === 'GET' && path === '/api/state') return readState(store)
+  if (method === 'GET' && path === '/api/state') return readState(req, store)
   if (method === 'PUT' && path === '/api/state') return writeState(req, store)
   if (method === 'POST' && path === '/api/goals') return writeGoal(req, store)
   if (method === 'DELETE' && path === '/api/goals') return removeGoal(req, store)
@@ -77,9 +85,11 @@ async function route(req: ApiRequest, store: BlobStore): Promise<ApiResponse> {
   return json(404, { error: 'No Path route here.' })
 }
 
-async function readState(store: BlobStore): Promise<ApiResponse> {
+async function readState(req: ApiRequest, store: BlobStore): Promise<ApiResponse> {
   const loaded = await store.read()
-  return json(200, loaded.state, etag(loaded.state.revision))
+  const tag = etag(loaded.state.revision)
+  if (noneMatch(req, loaded.state.revision)) return empty(304, tag)
+  return json(200, loaded.state, tag)
 }
 
 async function writeState(req: ApiRequest, store: BlobStore): Promise<ApiResponse> {
@@ -208,6 +218,26 @@ function expectedRevision(req: ApiRequest, body: Record<string, unknown> | null,
   return null
 }
 
+function clientKey(req: ApiRequest): string {
+  const authorization = req.headers.get('authorization') ?? ''
+  if (authorization) return hashKey(authorization)
+  return hashKey(req.headers.get('x-forwarded-for') ?? 'anonymous')
+}
+
+function noneMatch(req: ApiRequest, revision: number): boolean {
+  const header = req.headers.get('if-none-match')
+  if (!header) return false
+  return header.split(',').some((part) => {
+    const value = part.trim()
+    if (value === '*') return true
+    try {
+      return parseMatch(value) === revision
+    } catch {
+      return false
+    }
+  })
+}
+
 function parseMatch(value: string): number {
   const stripped = value.trim().replace(/^W\//i, '').replace(/^"/, '').replace(/"$/, '')
   if (!/^\d+$/.test(stripped)) throw new HubError(400, 'If-Match must be the hub revision.')
@@ -324,8 +354,12 @@ function etag(revision: number): string {
   return `"${revision}"`
 }
 
-function json(status: number, body: unknown, tag?: string): ApiResponse {
-  return { status, body, etag: tag, headers: { ...CORS } }
+function empty(status: number, tag?: string): ApiResponse {
+  return { status, body: null, etag: tag, headers: { ...CORS } }
+}
+
+function json(status: number, body: unknown, tag?: string, extra?: Record<string, string>): ApiResponse {
+  return { status, body, etag: tag, headers: { ...CORS, ...extra } }
 }
 
 function safeEqual(provided: string, expected: string): boolean {

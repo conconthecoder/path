@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { emptyHub, upsertGoal, type BlobStore, type HubState } from '../hub.ts'
 import { PreconditionError } from '../hub.ts'
 import { handleApi, type ApiRequest } from './handle.ts'
+import { createRateLimiter } from './rate-limit.ts'
 
 function memoryStore(initial?: HubState): BlobStore {
   let state = initial ?? emptyHub()
@@ -151,6 +152,69 @@ describe('handleApi', () => {
       { store: seeded, token: 'secret' },
     )
     expect(worse.status).toBe(400)
+  })
+
+  it('returns 304 when the revision is unchanged and does not write', async () => {
+    let reads = 0
+    let writes = 0
+    const state = upsertGoal(emptyHub(), { id: 'g', title: 'Clinic' }, 'app', new Date('2026-12-01T00:00:00.000Z'))
+    const store: BlobStore = {
+      async read() {
+        reads += 1
+        return { state, etag: 'e1' }
+      },
+      async write() {
+        writes += 1
+        return { etag: 'e2' }
+      },
+    }
+    const same = await handleApi(
+      request({
+        method: 'GET',
+        path: '/api/state',
+        headers: new Headers({ authorization: 'Bearer secret', 'if-none-match': '"1"' }),
+      }),
+      { store, token: 'secret' },
+    )
+    expect(same.status).toBe(304)
+    expect(same.body).toBeNull()
+    expect(same.etag).toBe('"1"')
+    expect(reads).toBe(1)
+    expect(writes).toBe(0)
+
+    const changed = await handleApi(
+      request({
+        method: 'GET',
+        path: '/api/state',
+        headers: new Headers({ authorization: 'Bearer secret', 'if-none-match': '"0"' }),
+      }),
+      { store, token: 'secret' },
+    )
+    expect(changed.status).toBe(200)
+    expect(writes).toBe(0)
+  })
+
+  it('returns 429 before touching the store', async () => {
+    let reads = 0
+    const store: BlobStore = {
+      async read() {
+        reads += 1
+        return { state: emptyHub(), etag: null }
+      },
+      async write() {
+        throw new Error('write should not run')
+      },
+    }
+    const limit = createRateLimiter({ read: 1, write: 1, windowMs: 60_000 })
+    const deps = { store, token: 'secret', rateLimit: limit, now: () => 0 }
+    const first = await handleApi(request({ method: 'GET', path: '/api/state' }), deps)
+    const second = await handleApi(request({ method: 'PUT', path: '/api/state', body: emptyHub() }), deps)
+    const blocked = await handleApi(request({ method: 'GET', path: '/api/state' }), deps)
+    expect(first.status).toBe(200)
+    expect(second.status).toBe(428)
+    expect(blocked.status).toBe(429)
+    expect(blocked.headers['retry-after']).toBe('60')
+    expect(reads).toBe(1)
   })
 
   it('answers a preflight without a token', async () => {

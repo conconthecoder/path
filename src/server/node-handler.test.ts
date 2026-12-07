@@ -20,20 +20,23 @@ function memoryStore(): BlobStore {
   }
 }
 
-function capture(): { res: NodeResponse; statusCode: () => number; payload: () => string } {
+function capture(): { res: NodeResponse; statusCode: () => number; payload: () => string; headers: () => Record<string, string> } {
   let statusCode = 0
   let payload = ''
+  const headers: Record<string, string> = {}
   const res: NodeResponse = {
     status(code) {
       statusCode = code
       return res
     },
-    setHeader() {},
+    setHeader(name, value) {
+      headers[name] = String(value)
+    },
     end(body) {
       payload = body ?? ''
     },
   }
-  return { res, statusCode: () => statusCode, payload: () => payload }
+  return { res, statusCode: () => statusCode, payload: () => payload, headers: () => headers }
 }
 
 describe('nodeHandler', () => {
@@ -68,5 +71,21 @@ describe('nodeHandler', () => {
     )
     expect(captured.statusCode()).toBe(400)
     expect(JSON.parse(captured.payload())).toEqual({ error: 'Body must be JSON.' })
+  })
+
+  it('sends an empty 304 when the hub revision matches', async () => {
+    const handler = nodeHandler('/api/state', () => ({ store: memoryStore(), token: 'secret' }))
+    const captured = capture()
+    await handler(
+      {
+        method: 'GET',
+        url: '/api/state',
+        headers: { authorization: 'Bearer secret', 'if-none-match': '"0"' },
+      },
+      captured.res,
+    )
+    expect(captured.statusCode()).toBe(304)
+    expect(captured.payload()).toBe('')
+    expect(captured.headers().etag).toBe('"0"')
   })
 })

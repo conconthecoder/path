@@ -1,5 +1,8 @@
 import { createBlobStore } from './blob-store.ts'
 import type { HandlerDeps } from './handle.ts'
+import { createRateLimiter } from './rate-limit.ts'
+
+const rateLimit = createRateLimiter()
 
 function readEnv(name: string): string | undefined {
   const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process
@@ -19,7 +22,8 @@ export function hubDeps(): HandlerDeps {
         },
       },
       token: readEnv('PATH_API_TOKEN'),
+      rateLimit,
     }
   }
-  return { store: createBlobStore(blobToken), token: readEnv('PATH_API_TOKEN') }
+  return { store: createBlobStore(blobToken), token: readEnv('PATH_API_TOKEN'), rateLimit }
 }

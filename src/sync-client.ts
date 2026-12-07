@@ -1,12 +1,15 @@
 import { parseHubState, type HubState } from './hub.ts'
 import type { SyncSettings } from './settings.ts'
+import { createRequestBudget } from './sync-budget.ts'
 
-export type PullResult = { ok: true; state: HubState } | { ok: false; offline: boolean; message: string }
+export type PullResult =
+  | { ok: true; notModified: true }
+  | { ok: true; notModified: false; state: HubState }
+  | { ok: false; status: number | null; message: string }
 
-export type PushResult =
-  | { ok: true; state: HubState }
-  | { ok: false; conflict: true; state: HubState }
-  | { ok: false; conflict: false; message: string }
+export type PushResult = { ok: true; state: HubState } | { ok: false; status: number | null; message: string }
+
+const budget = createRequestBudget()
 
 export function hubUrl(apiUrl: string, path: string): string {
   const trimmed = apiUrl.trim().replace(/\/$/, '').replace(/\/api$/, '')
@@ -14,24 +17,33 @@ export function hubUrl(apiUrl: string, path: string): string {
   return `${trimmed}${path}`
 }
 
-export async function pullHub(settings: SyncSettings): Promise<PullResult> {
+export async function pullHub(settings: SyncSettings, revision: number | null): Promise<PullResult> {
+  const slot = budget.take(Date.now())
+  if (!slot.ok) return { ok: false, status: 429, message: 'Too many sync requests.' }
   try {
     const response = await fetch(hubUrl(settings.apiUrl, '/api/state'), {
       method: 'GET',
       credentials: 'omit',
-      headers: authHeaders(settings),
+      headers: {
+        ...authHeaders(settings),
+        ...(revision !== null ? { 'if-none-match': `"${revision}"` } : {}),
+      },
       signal: AbortSignal.timeout(20_000),
     })
+    if (response.status === 304) return { ok: true, notModified: true }
     const body = await readBody(response)
-    if (response.status === 401) return { ok: false, offline: false, message: 'That token was refused.' }
-    if (!response.ok) return { ok: false, offline: false, message: messageOf(body, 'Couldn’t read Path.') }
-    return { ok: true, state: parseHubState(body) }
-  } catch (error) {
-    return { ok: false, offline: isOffline(error), message: 'Couldn’t reach Path.' }
+    if (response.status === 401) return { ok: false, status: 401, message: 'That token was refused.' }
+    if (response.status === 429) return { ok: false, status: 429, message: limited(body, response) }
+    if (!response.ok) return { ok: false, status: response.status, message: messageOf(body, 'Couldn’t read Path.') }
+    return { ok: true, notModified: false, state: parseHubState(body) }
+  } catch {
+    return { ok: false, status: null, message: 'Couldn’t reach Path.' }
   }
 }
 
 export async function pushHub(settings: SyncSettings, state: HubState, revision: number): Promise<PushResult> {
+  const slot = budget.take(Date.now())
+  if (!slot.ok) return { ok: false, status: 429, message: 'Too many sync requests.' }
   try {
     const response = await fetch(hubUrl(settings.apiUrl, '/api/state'), {
       method: 'PUT',
@@ -41,14 +53,10 @@ export async function pushHub(settings: SyncSettings, state: HubState, revision:
       signal: AbortSignal.timeout(20_000),
     })
     const body = await readBody(response)
-    if (response.status === 409 && body && typeof body === 'object' && 'state' in body) {
-      return { ok: false, conflict: true, state: parseHubState((body as { state: unknown }).state) }
-    }
-    if (response.status === 401) return { ok: false, conflict: false, message: 'That token was refused.' }
-    if (!response.ok) return { ok: false, conflict: false, message: messageOf(body, 'Couldn’t save to Path.') }
+    if (!response.ok) return { ok: false, status: response.status, message: failureMessage(response, body) }
     return { ok: true, state: parseHubState(body) }
   } catch {
-    return { ok: false, conflict: false, message: 'Couldn’t reach Path.' }
+    return { ok: false, status: null, message: 'Couldn’t reach Path.' }
   }
 }
 
@@ -66,12 +74,20 @@ async function readBody(response: Response): Promise<unknown> {
   }
 }
 
+function failureMessage(response: Response, body: unknown): string {
+  if (response.status === 401) return 'That token was refused.'
+  if (response.status === 409) return messageOf(body, 'The hub changed.')
+  if (response.status === 429) return limited(body, response)
+  return messageOf(body, 'Couldn’t save to Path.')
+}
+
+function limited(body: unknown, response: Response): string {
+  const message = messageOf(body, 'Too many requests.')
+  const retry = response.headers.get('retry-after')
+  return retry ? `${message} Retry after ${retry}s.` : message
+}
+
 function messageOf(body: unknown, fallback: string): string {
   if (body && typeof body === 'object' && 'error' in body && typeof body.error === 'string') return body.error
   return fallback
-}
-
-function isOffline(error: unknown): boolean {
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true
-  return error instanceof DOMException && error.name === 'AbortError'
 }

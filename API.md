@@ -47,11 +47,34 @@ A goal or step that already matches the write is left as it is, so retrying a re
 
 ## Concurrency
 
-Blob has no transactions. Each successful write bumps a `revision` and is stored with the blob ETag (`ifMatch`). Responses send `ETag: "<revision>"`.
+Blob has no transactions. Each successful write bumps a `revision`. The store’s conditional put uses the blob’s strong ETag (`ifMatch`). A download can report that same value as a weak validator (`W/"…"`); Path strips the `W/` prefix before `ifMatch`, because the weak form never matches and would reject every overwrite. Responses send `ETag: "<revision>"` — that is the hub revision, not the blob ETag.
 
 - Granular writes apply to the latest hub. Send `If-Match` or `expectedRevision` when you need to fail if someone else wrote first (`409`, body includes `revision` and `state`).
 - `PUT /api/state` always requires `If-Match` or `expectedRevision`. The app uses this after merging.
-- A `409` means: read again, merge, retry. Do not blindly retry the same `PUT`.
+- A `409` means the hub changed. Read it again and merge before another put. Do not repeat the same `PUT`. The app, the linked file, and the CLI stop on `409` instead of retrying.
+- `GET /api/state` accepts `If-None-Match: "<revision>"`. The same revision returns `304` with an empty body and `ETag`.
+
+## Rate limits
+
+Each server instance counts requests per bearer token (or per client address when there is no token) before it touches Blob. Reads (`GET`) allow 15 per 60 seconds. Writes (`PUT`, `POST`, `DELETE`) allow 5 per 60 seconds. The next request in the window gets `429` and `Retry-After` (seconds). `OPTIONS` is not counted. Counters live in the function instance, so they reset on a cold start and are not shared across instances. They are not stored in Blob.
+
+`vercel.json` cannot express a firewall `rate_limit` (only `challenge` and `deny`). The cross-instance cap is a Vercel Firewall rule, which has to be added in the dashboard or with the CLI and then published. A rule that fits this app: path starts with `/api/`, 15 requests per 60 seconds, keyed by IP, action `429`.
+
+The browser and the CLI also stop themselves at 8 requests per 60 seconds. A request past that cap is treated as `429` and is not sent. The CLI shares that cap across invocations through `~/.config/path/sync-requests.json`.
+
+## Blob operations
+
+Reads never call Blob `put`, `copy`, or `list`.
+
+| Request | Blob calls |
+| --- | --- |
+| `GET /api/state`, including `304` | one private `get` (simple read). The revision is inside the object, so an unchanged poll still reads it, then returns `304` without a body. |
+| `GET /api/activity` | one private `get` (simple read). |
+| `PUT /api/state` and other writes, when the revision is stale | one private `get`, then `409`. No `put`. |
+| `PUT /api/state` and other writes, when the document changed | one private `get`, then one conditional `put` (advanced). A mismatched blob ETag is `409` and does not overwrite. |
+| `429` | no Blob call. |
+
+A failed conditional `put` still counts as an advanced operation, which is why a client must not loop on `409`.
 
 ## Shapes
 
@@ -247,7 +270,7 @@ node scripts/path-cli.mjs set-status --goal GOAL_ID --step STEP_ID --status done
 
 `pull` downloads `GET /api/state` and writes it pretty-printed. If that would replace a different document, or a file that is not valid JSON, the previous bytes are copied to `path.json.bak` first.
 
-`push` reads that file and uploads it. The same `revision` replaces the hub, so a hand edit is kept. A different revision is merged, then sent with `If-Match`. A `409` is read and merged again. Invalid JSON is not uploaded, and the file is left unchanged. After a successful push, the file is rewritten with the hub’s reply.
+`push` reads that file and uploads it once. The same `revision` replaces the hub, so a hand edit is kept. A different revision is merged, then sent with `If-Match`. A `409`, `403`, `429`, `5xx`, or network failure exits non-zero and prints `Sync error — look at later` plus the status, time, and reason. Invalid JSON is not uploaded, and the file is left unchanged. After a successful push, the file is rewritten with the hub’s reply.
 
 ## Local file
 
@@ -287,4 +310,4 @@ Sync can copy a link like `https://path-sage.vercel.app/#/settings?key=...`. Ope
 
 In Path, open Sync and paste the token once, open a setup link, or use the Mac app with `~/.config/path/token`. A pasted token is stored in this browser under `path.settings.v1`, not in a backup. The Mac token stays in that file and is not copied into the backup. Leave the API URL blank on the deployed site. Set it only when the app is running somewhere else and should talk to production.
 
-Without a token, Path stays local-only, as before. With a token, the browser keeps `localStorage` (`path.v1`) as the offline copy, pulls on open, focus, and about every 30 seconds, and pushes local edits. Goals and steps are merged by id. Different fields can both survive. The same field uses the newer `updatedAt`. Deletes win unless a later edit brings the item back.
+Without a token, Path stays local-only, as before. With a token, the browser keeps `localStorage` (`path.v1`) as the offline copy. While the tab is visible it pulls on open, on focus, when the tab becomes visible, and about every 90 seconds. It does not poll in a hidden tab. Local edits are pushed once. A `409`, `403`, `429`, `5xx`, or a network failure stops sync on that device, leaves the local copy in place, and shows **Sync error — look at later** on the sync indicator. Tap it for the status code, time, and reason, then **Try again**. Sync does not resume until then, or until the page is reloaded. Goals and steps are merged by id. Different fields can both survive. The same field uses the newer `updatedAt`. Deletes win unless a later edit brings the item back.
