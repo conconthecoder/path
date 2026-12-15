@@ -5,7 +5,7 @@ import { headerLabel, headerPlace, MODES, stepMenuIndex } from '../modes.ts'
 import { hrefFor } from '../routes.ts'
 import { Link, useRoute } from '../router.tsx'
 import { SYNC_ATTENTION, formatSyncTime, type SyncProblem } from '../sync-once.ts'
-import { ModeGlyph } from './ModeGlyph.tsx'
+import { ModeMark } from './ModeMark.tsx'
 
 type MenuEntry = { id: string; label: string; href: string; current: boolean }
 
@@ -87,7 +87,7 @@ export function ModeMenu() {
         }}
         className="inline-flex min-h-11 items-center gap-2 text-[15px] tracking-[-0.02em] text-white"
       >
-        <ModeGlyph place={place} className="size-[18px]" />
+        <ModeMark place={place} className="size-[26px]" />
         <span className="font-medium">Path</span>
         <span className="text-[#c8c8c8]">{label}</span>
         <svg

@@ -141,6 +141,15 @@ body {
     max(4.5rem, env(safe-area-inset-bottom)) max(1.5rem, env(safe-area-inset-left));
 }
 
+.mode-mark-part {
+  opacity: 0.28;
+  transition: opacity 240ms ease;
+}
+
+.mode-mark-part.is-lit {
+  opacity: 1;
+}
+
 .mode-panel {
   position: absolute;
   z-index: 40;
