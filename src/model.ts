@@ -6,19 +6,40 @@ export const LIMITS = {
   goals: 200,
   steps: 300,
   source: 40,
+  todo: 160,
+  todos: 400,
+  payout: 120,
+  payouts: 200,
 } as const
 
 export const APP_SOURCE = 'app'
 
 export const BACKUP_APP = 'path'
-export const BACKUP_VERSION = 3
-const READABLE_VERSIONS = new Set([1, 2, 3])
+export const BACKUP_VERSION = 4
+const READABLE_VERSIONS = new Set([1, 2, 3, 4])
 
 export const PRIORITIES = ['high', 'medium', 'low', 'none'] as const
 export type Priority = (typeof PRIORITIES)[number]
 
 export const NATURES = ['practical', 'abstract'] as const
 export type Nature = (typeof NATURES)[number]
+
+/** Areas a goal can be filed under later. Pages exist now; nothing assigns an area yet. */
+export const AREAS = ['modeling', 'cs'] as const
+export type Area = (typeof AREAS)[number]
+
+export const AREA_LABELS: Record<Area, string> = {
+  modeling: 'Modeling',
+  cs: 'CS',
+}
+
+export const TODO_DONE_HIDE_MS = 86_400_000
+
+export const PAYOUT_KINDS = ['payday', 'brand', 'other'] as const
+export type PayoutKind = (typeof PAYOUT_KINDS)[number]
+
+export const PAYOUT_STATUSES = ['expected', 'received'] as const
+export type PayoutStatus = (typeof PAYOUT_STATUSES)[number]
 
 export const NOW_SECONDARY_LIMIT = 3
 
@@ -61,8 +82,33 @@ export type Goal = {
   category: string
   priority: Priority
   nature: Nature | null
+  area: Area | null
   steps: Step[]
   archived: boolean
+  createdAt: string
+  source: string
+  updatedAt: string
+  updatedBy: string
+}
+
+export type Todo = {
+  id: string
+  title: string
+  done: boolean
+  doneAt: string | null
+  createdAt: string
+  source: string
+  updatedAt: string
+  updatedBy: string
+}
+
+export type Payout = {
+  id: string
+  title: string
+  amountCents: number
+  date: string
+  status: PayoutStatus
+  kind: PayoutKind
   createdAt: string
   source: string
   updatedAt: string
@@ -72,6 +118,8 @@ export type Goal = {
 export type PathDocument = {
   goals: Goal[]
   now: NowBoard
+  todos: Todo[]
+  payouts: Payout[]
 }
 
 export type Backup = {
@@ -80,6 +128,8 @@ export type Backup = {
   exportedAt?: string
   goals: Goal[]
   now: NowBoard
+  todos: Todo[]
+  payouts: Payout[]
 }
 
 export function oneLine(value: string, max: number): string {
@@ -169,6 +219,7 @@ export function createGoal(input: {
     category: '',
     priority: 'none',
     nature: null,
+    area: null,
     steps: [],
     archived: false,
     createdAt: at,
@@ -206,6 +257,18 @@ export function pruneNow(board: NowBoard, goals: readonly Goal[]): NowBoard {
     return board
   }
   return { ...board, primary, secondary }
+}
+
+export function goalsInArea(goals: readonly Goal[], area: Area): Goal[] {
+  return goals.filter((goal) => !goal.archived && goal.area === area)
+}
+
+/** Done to-dos stay in the hub. The Now list hides them about a day after they were checked. */
+export function todoVisible(todo: Todo, now = new Date()): boolean {
+  if (!todo.done || !todo.doneAt) return true
+  const doneAt = Date.parse(todo.doneAt)
+  if (!Number.isFinite(doneAt)) return true
+  return now.getTime() - doneAt < TODO_DONE_HIDE_MS
 }
 
 export function goalCategories(goals: readonly Goal[]): string[] {
@@ -436,13 +499,20 @@ export function formatTarget(
   return { date, relative }
 }
 
-export function toBackup(goals: Goal[], at = new Date(), board: NowBoard = emptyNow()): Backup {
+export function toBackup(
+  goals: Goal[],
+  at = new Date(),
+  board: NowBoard = emptyNow(),
+  lists: { todos?: readonly Todo[]; payouts?: readonly Payout[] } = {},
+): Backup {
   return {
     app: BACKUP_APP,
     version: BACKUP_VERSION,
     exportedAt: at.toISOString(),
     goals,
     now: pruneNow(board, goals),
+    todos: [...(lists.todos ?? [])],
+    payouts: [...(lists.payouts ?? [])],
   }
 }
 
@@ -476,6 +546,8 @@ export function parseDocument(data: unknown): PathDocument {
     throw new Error('This backup has more goals than Path can hold.')
   }
   const goals = record.goals.map((goal, index) => parseGoal(goal, index))
+  const todos = parseTodos(record.todos)
+  const payouts = parsePayouts(record.payouts)
   const ids = new Set<string>()
   for (const goal of goals) {
     if (ids.has(goal.id)) throw new Error('Two goals share the same id.')
@@ -485,7 +557,15 @@ export function parseDocument(data: unknown): PathDocument {
       ids.add(step.id)
     }
   }
-  return { goals, now: pruneNow(parseNow(record.now), goals) }
+  for (const todo of todos) {
+    if (ids.has(todo.id)) throw new Error('Two items share the same id.')
+    ids.add(todo.id)
+  }
+  for (const payout of payouts) {
+    if (ids.has(payout.id)) throw new Error('Two items share the same id.')
+    ids.add(payout.id)
+  }
+  return { goals, now: pruneNow(parseNow(record.now), goals), todos, payouts }
 }
 
 function parseGoal(value: unknown, index: number): Goal {
@@ -521,6 +601,7 @@ function parseGoal(value: unknown, index: number): Goal {
     category: typeof record.category === 'string' ? oneLine(record.category, LIMITS.category) : '',
     priority: parsePriority(record.priority),
     nature: parseNature(record.nature),
+    area: parseArea(record.area),
     steps,
     archived: record.archived === undefined ? false : requiredBoolean(record.archived, label),
     createdAt,
@@ -538,6 +619,93 @@ function parsePriority(value: unknown): Priority {
 function parseNature(value: unknown): Nature | null {
   if (value === 'practical' || value === 'abstract') return value
   return null
+}
+
+function parseArea(value: unknown): Area | null {
+  if (value === 'modeling' || value === 'cs') return value
+  return null
+}
+
+function parseTodos(value: unknown): Todo[] {
+  if (value === undefined || value === null) return []
+  if (!Array.isArray(value)) throw new Error('To-dos could not be read.')
+  if (value.length > LIMITS.todos) throw new Error('This backup has more to-dos than Path can hold.')
+  return value.map((item, index) => parseTodo(item, index))
+}
+
+function parseTodo(value: unknown, index: number): Todo {
+  const label = `To-do ${index + 1}`
+  const record = objectRecord(value, `${label} could not be read.`)
+  const title = oneLine(requiredString(record.title, `${label} is missing a name.`), LIMITS.todo)
+  if (!title) throw new Error(`${label} is missing a name.`)
+  const createdAt = parseTimestamp(record.createdAt, new Date(0).toISOString())
+  const source = parseSourceField(record.source)
+  const done = record.done === true
+  let doneAt: string | null = null
+  if (record.doneAt !== undefined && record.doneAt !== null) {
+    doneAt = parseTimestamp(record.doneAt, '')
+    if (!doneAt) throw new Error(`${label} has a done time that isn’t a time.`)
+  }
+  if (done && !doneAt) doneAt = parseTimestamp(record.updatedAt, createdAt)
+  return {
+    id: requiredString(record.id, `${label} is missing an id.`),
+    title,
+    done,
+    doneAt: done ? doneAt : null,
+    createdAt,
+    source,
+    updatedAt: parseTimestamp(record.updatedAt, createdAt),
+    updatedBy: parseActor(record.updatedBy, source),
+  }
+}
+
+function parsePayouts(value: unknown): Payout[] {
+  if (value === undefined || value === null) return []
+  if (!Array.isArray(value)) throw new Error('Payouts could not be read.')
+  if (value.length > LIMITS.payouts) throw new Error('This backup has more payouts than Path can hold.')
+  return value.map((item, index) => parsePayout(item, index))
+}
+
+function parsePayout(value: unknown, index: number): Payout {
+  const label = `Payout ${index + 1}`
+  const record = objectRecord(value, `${label} could not be read.`)
+  const title = oneLine(requiredString(record.title, `${label} is missing a name.`), LIMITS.payout)
+  if (!title) throw new Error(`${label} is missing a name.`)
+  if (typeof record.date !== 'string' || !isIsoDate(record.date)) {
+    throw new Error(`${label} has a date that isn’t a real date.`)
+  }
+  const amountCents = parseAmountCents(record.amountCents, label)
+  const createdAt = parseTimestamp(record.createdAt, new Date(0).toISOString())
+  const source = parseSourceField(record.source)
+  return {
+    id: requiredString(record.id, `${label} is missing an id.`),
+    title,
+    amountCents,
+    date: record.date,
+    status: parsePayoutStatus(record.status),
+    kind: parsePayoutKind(record.kind),
+    createdAt,
+    source,
+    updatedAt: parseTimestamp(record.updatedAt, createdAt),
+    updatedBy: parseActor(record.updatedBy, source),
+  }
+}
+
+function parseAmountCents(value: unknown, label: string): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 10_000_000_000) {
+    throw new Error(`${label} has an amount that isn’t a whole number of cents.`)
+  }
+  return value
+}
+
+function parsePayoutStatus(value: unknown): PayoutStatus {
+  if (value === 'expected' || value === 'received') return value
+  return 'expected'
+}
+
+function parsePayoutKind(value: unknown): PayoutKind {
+  if (value === 'payday' || value === 'brand' || value === 'other') return value
+  return 'other'
 }
 
 function parseNow(value: unknown): NowBoard {

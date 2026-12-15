@@ -5,6 +5,7 @@ export type NodeRequest = {
   url?: string
   headers: Record<string, string | string[] | undefined>
   body?: unknown
+  query?: Record<string, string | string[] | undefined>
   [Symbol.asyncIterator]?: () => AsyncIterator<Uint8Array | string>
 }
 
@@ -18,7 +19,7 @@ export function nodeHandler(fallbackPath: string, load: () => HandlerDeps) {
   return async function handler(req: NodeRequest, res: NodeResponse) {
     const raw = req.url ?? '/'
     const url = raw.startsWith('http') ? new URL(raw) : new URL(raw, 'https://path.local')
-    const path = url.pathname === '/' || url.pathname === '' ? fallbackPath : url.pathname
+    const path = resolvePath(url, fallbackPath, req.query)
     const headers = new Headers()
     for (const [key, value] of Object.entries(req.headers)) {
       if (typeof value === 'string') headers.set(key, value)
@@ -55,6 +56,46 @@ export function nodeHandler(fallbackPath: string, load: () => HandlerDeps) {
     res.setHeader('content-type', 'application/json; charset=utf-8')
     res.end(JSON.stringify(response.body))
   }
+}
+
+function resolvePath(url: URL, fallbackPath: string, query: NodeRequest['query']): string {
+  const rewritten = takeRewrittenPath(url, query)
+  if (rewritten) return rewritten
+  const { pathname } = url
+  if (pathname.startsWith('/api/') && pathname !== '/api/hub' && !pathname.includes('[')) return pathname
+  const fromQuery = pathFromCatchAll(query)
+  if (fromQuery) return fromQuery
+  if (pathname === '/' || pathname === '' || pathname === '/api' || pathname === '/api/hub') return fallbackPath
+  return pathname
+}
+
+function takeRewrittenPath(url: URL, query: NodeRequest['query']): string | null {
+  const fromQuery = query?.__path
+  const raw =
+    url.searchParams.get('__path') ??
+    (typeof fromQuery === 'string' ? fromQuery : Array.isArray(fromQuery) ? fromQuery.join('/') : null)
+  url.searchParams.delete('__path')
+  if (!raw || raw === 'hub') return null
+  const parts = raw
+    .split('/')
+    .filter((part) => part.length > 0)
+    .map((part) => {
+      try {
+        return decodeURIComponent(part)
+      } catch {
+        return part
+      }
+    })
+  if (parts.length === 0) return null
+  return `/api/${parts.join('/')}`
+}
+
+function pathFromCatchAll(query: NodeRequest['query']): string | null {
+  const segment = query?.path
+  if (segment == null || segment === '') return null
+  const parts = (Array.isArray(segment) ? segment : [segment]).filter((part) => part.length > 0)
+  if (parts.length === 0) return null
+  return `/api/${parts.map((part) => decodeURIComponent(part)).join('/')}`
 }
 
 class BadJson extends Error {

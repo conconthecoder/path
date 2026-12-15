@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { emptyHub, upsertGoal, type BlobStore, type HubState } from '../hub.ts'
+import type { SnapshotArchive } from '../snapshots.ts'
+import { memoryEnrollments } from './enrollments.ts'
+import type { TellerClient } from './teller.ts'
 import { PreconditionError } from '../hub.ts'
 import { handleApi, type ApiRequest } from './handle.ts'
 import { createRateLimiter } from './rate-limit.ts'
@@ -194,6 +197,50 @@ describe('handleApi', () => {
     expect(writes).toBe(0)
   })
 
+  it('rate limits to-dos, payouts, finance, and snapshots before Blob', async () => {
+    let reads = 0
+    const store = memoryStore()
+    store.snapshots = memorySnapshots()
+    const counting = {
+      ...store,
+      async read() {
+        reads += 1
+        return store.read()
+      },
+    }
+    const readsLimited = createRateLimiter({ read: 1, write: 5, windowMs: 60_000 })
+    const readDeps = { store: counting, token: 'secret', rateLimit: readsLimited, now: () => 0 }
+    expect((await handleApi(request({ method: 'GET', path: '/api/todos' }), readDeps)).status).toBe(200)
+    const blockedRead = await handleApi(request({ method: 'GET', path: '/api/finance/config' }), readDeps)
+    expect(blockedRead.status).toBe(429)
+    expect(blockedRead.headers['retry-after']).toBe('60')
+    expect(reads).toBe(1)
+
+    const writesLimited = createRateLimiter({ read: 15, write: 1, windowMs: 60_000 })
+    const writeStore = memoryStore()
+    writeStore.snapshots = memorySnapshots()
+    const writeDeps = { store: writeStore, token: 'secret', rateLimit: writesLimited, now: () => 1_000 }
+    expect(
+      (
+        await handleApi(
+          request({
+            method: 'POST',
+            path: '/api/payouts',
+            body: { title: 'Nike', amountCents: 100, date: '2026-12-20' },
+          }),
+          writeDeps,
+        )
+      ).status,
+    ).toBe(200)
+    const blockedWrite = await handleApi(
+      request({ method: 'POST', path: '/api/todos', body: { title: 'Later' } }),
+      writeDeps,
+    )
+    expect(blockedWrite.status).toBe(429)
+    const blockedSnapshot = await handleApi(request({ method: 'GET', path: '/api/snapshots' }), writeDeps)
+    expect(blockedSnapshot.status).toBe(200)
+  })
+
   it('returns 429 before touching the store', async () => {
     let reads = 0
     const store: BlobStore = {
@@ -225,4 +272,149 @@ describe('handleApi', () => {
     expect(response.status).toBe(204)
     expect(response.headers['access-control-allow-origin']).toBe('*')
   })
+
+  it('creates a to-do for an agent and restores a snapshot', async () => {
+    const snapshots = memorySnapshots()
+    const store = memoryStore()
+    store.snapshots = snapshots
+    const created = await handleApi(
+      request({ method: 'POST', path: '/api/todos', body: { title: 'Email Dana', source: 'agent:t3' } }),
+      { store, token: 'secret' },
+    )
+    expect(created.status).toBe(200)
+    const todo = (created.body as { todo: { id: string; source: string } }).todo
+    expect(todo.source).toBe('agent:t3')
+    expect(snapshots.days()).toContain(new Date().toISOString().slice(0, 10))
+
+    const payout = await handleApi(
+      request({
+        method: 'POST',
+        path: '/api/payouts',
+        body: { title: 'Nike', amount: '1500.00', date: '2026-12-20', kind: 'brand', source: 'agent:t3' },
+      }),
+      { store, token: 'secret' },
+    )
+    expect(payout.status).toBe(200)
+    expect((payout.body as { payout: { amountCents: number } }).payout.amountCents).toBe(150_000)
+
+    const listed = await handleApi(request({ method: 'GET', path: '/api/snapshots' }), { store, token: 'secret' })
+    expect(listed.status).toBe(200)
+    const day = (listed.body as { snapshots: { day: string }[] }).snapshots[0]?.day
+    expect(day).toBeTruthy()
+
+    const changed = await handleApi(
+      request({ method: 'POST', path: '/api/todos', body: { title: 'Later' } }),
+      { store, token: 'secret' },
+    )
+    expect(changed.status).toBe(200)
+    const revision = (changed.body as { revision: number }).revision
+    const restored = await handleApi(
+      request({
+        method: 'POST',
+        path: '/api/snapshots/restore',
+        headers: new Headers({ authorization: 'Bearer secret', 'if-match': `"${revision}"` }),
+        body: { day, source: 'app' },
+      }),
+      { store, token: 'secret' },
+    )
+    expect(restored.status).toBe(200)
+    const body = restored.body as HubState
+    expect(body.todos.map((item) => item.title)).toEqual(['Email Dana'])
+    expect(body.activity.at(-1)?.action).toBe('restore')
+  })
+
+  it('refuses finance without a token and reports Teller as not configured', async () => {
+    const store = memoryStore()
+    const denied = await handleApi(request({ method: 'GET', path: '/api/finance/balances', headers: new Headers() }), {
+      store,
+      token: 'secret',
+    })
+    expect(denied.status).toBe(401)
+    const open = await handleApi(request({ method: 'GET', path: '/api/finance/config' }), { store, token: 'secret' })
+    expect(open.status).toBe(200)
+    expect(open.body).toMatchObject({ configured: false, applicationId: null })
+  })
+
+  it('serves balances from a fake Teller client without returning the access token', async () => {
+    const enrollments = memoryEnrollments([
+      {
+        id: 'enr_test',
+        accessToken: 'test_token_secret',
+        institution: 'Sandbox Bank',
+        environment: 'sandbox',
+        enrolledAt: '2026-12-07T00:00:00.000Z',
+      },
+    ])
+    const tellerClient: TellerClient = {
+      async listAccounts() {
+        return [
+          {
+            id: 'acc_1',
+            name: 'Checking',
+            type: 'depository',
+            subtype: 'checking',
+            institution: 'Sandbox Bank',
+            lastFour: '4242',
+            enrollmentId: 'enr_test',
+          },
+        ]
+      },
+      async balances() {
+        return { ledger: '120.00', available: '100.50' }
+      },
+      async transactions() {
+        return [
+          { amount: '-15.99', date: '2026-10-15', description: 'NETFLIX.COM', status: 'posted', type: 'card_payment' },
+          { amount: '-15.99', date: '2026-11-15', description: 'NETFLIX.COM', status: 'posted', type: 'card_payment' },
+        ]
+      },
+    }
+    const store = memoryStore()
+    const deps = {
+      store,
+      token: 'secret',
+      teller: { applicationId: 'app_test', environment: 'sandbox' as const },
+      enrollments,
+      tellerClient,
+    }
+    const balances = await handleApi(request({ method: 'GET', path: '/api/finance/balances' }), deps)
+    expect(balances.status).toBe(200)
+    expect(JSON.stringify(balances.body)).not.toContain('test_token_secret')
+    expect(balances.body).toMatchObject({ configured: true, enrolled: true, totalCents: 10050 })
+    const projection = await handleApi(
+      request({ method: 'GET', path: '/api/finance/projection', search: new URLSearchParams('days=30') }),
+      deps,
+    )
+    expect(projection.status).toBe(200)
+    expect(JSON.stringify(projection.body)).not.toContain('test_token_secret')
+    const recurring = (projection.body as { recurring: { merchant: string; kind: string }[] }).recurring
+    expect(recurring.some((item) => item.merchant === 'netflix com' && item.kind === 'bill')).toBe(true)
+  })
 })
+
+function memorySnapshots(): SnapshotArchive & { days: () => string[] } {
+  const files = new Map<string, { state: HubState; takenAt: string }>()
+  return {
+    days: () => [...files.keys()],
+    async has(day) {
+      return files.has(day)
+    },
+    async list() {
+      return [...files.entries()].map(([day, file]) => ({
+        day,
+        revision: file.state.revision,
+        updatedAt: file.state.updatedAt,
+        takenAt: file.takenAt,
+      }))
+    },
+    async read(day) {
+      return files.get(day)?.state ?? null
+    },
+    async put(day, state, takenAt) {
+      files.set(day, { state: structuredClone(state), takenAt })
+    },
+    async drop(days) {
+      for (const day of days) files.delete(day)
+    },
+  }
+}
