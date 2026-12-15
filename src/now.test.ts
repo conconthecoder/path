@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { emptyNow, pruneNow, type Goal, type NowBoard, type Step } from './model.ts'
-import { addToNow, isFocusable, listFocusable, promoteToPrimary, removeFromNow, swapNow } from './now.ts'
+import { addToNow, isFocusable, listFocusable, nowHierarchy, promoteToPrimary, removeFromNow, swapNow, type NowTreeNode } from './now.ts'
 
 function step(partial: Partial<Step> & Pick<Step, 'id' | 'title'>): Step {
   return {
@@ -111,5 +111,93 @@ describe('Now slots', () => {
     expect(isFocusable(current, steps[1]!)).toBe(true)
     expect(isFocusable(current, steps[2]!)).toBe(false)
     expect(listFocusable([current, archived]).map((row) => row.step.id)).toEqual(['ready', 'doing'])
+  })
+})
+
+function titles(node: NowTreeNode): unknown {
+  return {
+    title: node.title,
+    current: node.current,
+    children: node.children.map(titles),
+  }
+}
+
+describe('Now hierarchy', () => {
+  it('nests a goal, then prerequisites, then the step', () => {
+    const steps = [
+      step({ id: 'c', title: 'Read' }),
+      step({ id: 'a', title: 'Outline', dependsOn: ['c'] }),
+      step({ id: 's', title: 'Draft', dependsOn: ['a'] }),
+    ]
+    const tree = nowHierarchy(goal({ id: 'g', title: 'Thesis', steps }), steps[2]!)
+    expect(titles(tree)).toEqual({
+      title: 'Thesis',
+      current: false,
+      children: [
+        {
+          title: 'Read',
+          current: false,
+          children: [
+            {
+              title: 'Outline',
+              current: false,
+              children: [{ title: 'Draft', current: true, children: [] }],
+            },
+          ],
+        },
+      ],
+    })
+  })
+
+  it('places several prerequisites beside each other, above the step', () => {
+    const steps = [
+      step({ id: 'b', title: 'Sources' }),
+      step({ id: 'c', title: 'Notes' }),
+      step({ id: 'a', title: 'Outline', dependsOn: ['b', 'c'] }),
+      step({ id: 's', title: 'Draft', dependsOn: ['a'] }),
+    ]
+    const tree = nowHierarchy(goal({ id: 'g', title: 'Thesis', steps }), steps[3]!)
+    expect(titles(tree)).toEqual({
+      title: 'Thesis',
+      current: false,
+      children: [
+        { title: 'Sources', current: false, children: [] },
+        { title: 'Notes', current: false, children: [] },
+        {
+          title: 'Outline',
+          current: false,
+          children: [{ title: 'Draft', current: true, children: [] }],
+        },
+      ],
+    })
+  })
+
+  it('shows only the goal and the step when nothing comes first', () => {
+    const only = step({ id: 's', title: 'Call' })
+    const tree = nowHierarchy(goal({ id: 'g', title: 'Clinic', steps: [only] }), only)
+    expect(titles(tree)).toEqual({
+      title: 'Clinic',
+      current: false,
+      children: [{ title: 'Call', current: true, children: [] }],
+    })
+  })
+
+  it('ignores missing prerequisites and does not loop on a cycle', () => {
+    const steps = [
+      step({ id: 'a', title: 'A', dependsOn: ['b', 'missing'] }),
+      step({ id: 'b', title: 'B', dependsOn: ['a'] }),
+    ]
+    const tree = nowHierarchy(goal({ id: 'g', title: 'Loop', steps }), steps[0]!)
+    expect(titles(tree)).toEqual({
+      title: 'Loop',
+      current: false,
+      children: [
+        {
+          title: 'B',
+          current: false,
+          children: [{ title: 'A', current: true, children: [] }],
+        },
+      ],
+    })
   })
 })

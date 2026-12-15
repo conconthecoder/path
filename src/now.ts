@@ -1,5 +1,61 @@
 import { effectiveStatus, NOW_SECONDARY_LIMIT, type Goal, type NowBoard, type Step } from './model.ts'
 
+export type NowTreeNode = {
+  id: string
+  title: string
+  kind: 'goal' | 'step'
+  current: boolean
+  children: NowTreeNode[]
+}
+
+function directDeps(steps: readonly Step[], id: string, seen: Set<string>): string[] {
+  const step = steps.find((item) => item.id === id)
+  if (!step) return []
+  const deps: string[] = []
+  for (const dep of step.dependsOn) {
+    if (dep === id || seen.has(dep) || deps.includes(dep)) continue
+    if (!steps.some((item) => item.id === dep)) continue
+    deps.push(dep)
+  }
+  return deps
+}
+
+function findNode(nodes: readonly NowTreeNode[], id: string): NowTreeNode | null {
+  for (const node of nodes) {
+    if (node.id === id) return node
+    const child = findNode(node.children, id)
+    if (child) return child
+  }
+  return null
+}
+
+/** Prerequisites sit above the step. A single chain nests; several sit side by side. */
+function precede(steps: readonly Step[], id: string, seen: Set<string>): NowTreeNode[] {
+  if (seen.has(id)) return []
+  const step = steps.find((item) => item.id === id)
+  if (!step) return []
+  seen.add(id)
+  const self: NowTreeNode = { id: step.id, title: step.title, kind: 'step', current: false, children: [] }
+  const deps = directDeps(steps, id, seen)
+  if (deps.length === 0) return [self]
+  if (deps.length === 1) {
+    const above = precede(steps, deps[0]!, seen)
+    const host = findNode(above, deps[0]!)
+    if (host) host.children.push(self)
+    else above.push(self)
+    return above
+  }
+  return [...deps.flatMap((dep) => precede(steps, dep, seen)), self]
+}
+
+export function nowHierarchy(goal: Goal, step: Step): NowTreeNode {
+  const children = precede(goal.steps, step.id, new Set())
+  const current = findNode(children, step.id)
+  if (current) current.current = true
+  else children.push({ id: step.id, title: step.title, kind: 'step', current: true, children: [] })
+  return { id: goal.id, title: goal.title, kind: 'goal', current: false, children }
+}
+
 export function isFocusable(goal: Goal, step: Step): boolean {
   if (goal.archived || step.status === 'done') return false
   const status = effectiveStatus(step, goal.steps)

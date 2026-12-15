@@ -1,28 +1,20 @@
-import { useEffect } from 'react'
 import { SourceTag } from '../components/bits.tsx'
 import { useGoals } from '../goals.tsx'
-import { Link } from '../router.tsx'
-import { hrefFor } from '../routes.ts'
 
-export function ActivityView() {
+export function ActivitySection() {
   const { activity } = useGoals()
   const rows = [...activity].reverse().slice(0, 80)
 
-  useEffect(() => {
-    document.title = 'Activity · Path'
-  }, [])
-
   return (
-    <div>
-      <Link href={hrefFor({ name: 'home' })} className="text-[14px] text-[#9a9a9a] hover:text-white">
-        All goals
-      </Link>
-      <h1 className="mt-8 text-[1.75rem] font-medium tracking-[-0.03em]">Activity</h1>
+    <section id="settings-activity" className="mt-20 scroll-mt-8" aria-labelledby="activity-heading">
+      <h2 id="activity-heading" className="text-[1.35rem] font-medium tracking-[-0.03em]">
+        Activity
+      </h2>
       <p className="mt-3 max-w-sm text-[15px] leading-relaxed text-[#9a9a9a]">Who changed Path, and when.</p>
       {rows.length === 0 ? (
-        <p className="mt-12 text-[15px] text-[#9a9a9a]">Nothing has been recorded yet.</p>
+        <p className="mt-8 text-[15px] text-[#9a9a9a]">Nothing has been recorded yet.</p>
       ) : (
-        <ul className="mt-12 grid gap-8">
+        <ul className="mt-8 grid gap-8">
           {rows.map((entry) => (
             <li key={entry.id}>
               <p className="text-[13px] text-[#6f6f6f]">
@@ -34,7 +26,7 @@ export function ActivityView() {
           ))}
         </ul>
       )}
-    </div>
+    </section>
   )
 }
 

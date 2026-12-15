@@ -1,11 +1,20 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState, type KeyboardEvent } from 'react'
 import { useGoals } from '../goals.tsx'
-import { addToNow, listFocusable, placedIds, promoteToPrimary, removeFromNow, swapNow } from '../now.ts'
-import type { Goal, Step } from '../model.ts'
+import { STEP_STATUSES, type Goal, type Step, type StepStatus } from '../model.ts'
+import { addToNow, listFocusable, nowHierarchy, placedIds, promoteToPrimary, removeFromNow, swapNow } from '../now.ts'
+import { StepTree } from '../components/StepTree.tsx'
 import { TextButton } from '../components/bits.tsx'
+
+const STATUS_LABEL: Record<StepStatus, string> = {
+  'not-started': 'Not started',
+  'in-progress': 'In progress',
+  blocked: 'Blocked',
+  done: 'Done',
+}
 
 export function NowView() {
   const { goals, now, setNow, updateStep } = useGoals()
+  const [editing, setEditing] = useState<string | null>(null)
   const [swapFor, setSwapFor] = useState<string | null>(null)
 
   useEffect(() => {
@@ -16,27 +25,35 @@ export function NowView() {
   const secondary = now.secondary.map((id) => locate(goals, id)).filter((item): item is Placed => item !== null)
   const taken = placedIds(now)
   const ready = listFocusable(goals).filter((item) => !taken.has(item.step.id))
-  const primaryOpen = now.primary === null
   const secondaryOpen = now.secondary.length < 3
 
   function place(stepId: string, slot: 'primary' | 'secondary') {
     setNow(addToNow(now, stepId, slot))
     setSwapFor(null)
+    setEditing(null)
+  }
+
+  function toggleEdit(id: string) {
+    setSwapFor(null)
+    setEditing((current) => (current === id ? null : id))
   }
 
   return (
     <div data-testid="now-view">
-      <h1 className="text-[1.75rem] font-medium tracking-[-0.03em]">Now</h1>
-      <p className="mt-3 text-[15px] text-[#9a9a9a]">One primary step, and up to three beside it.</p>
-
-      <section className="mt-12" aria-label="Primary">
+      <section aria-label="Primary">
         <h2 className="text-[13px] text-[#9a9a9a]">Primary</h2>
         {primary ? (
-          <SlotCard
+          <PlacedStep
             item={primary}
+            editing={editing === primary.step.id}
             swapping={swapFor === primary.step.id}
             others={secondary}
-            onDone={() => updateStep(primary.goal.id, primary.step.id, { status: 'done' })}
+            onEdit={() => toggleEdit(primary.step.id)}
+            onClose={() => {
+              setEditing(null)
+              setSwapFor(null)
+            }}
+            onStatus={(status) => updateStep(primary.goal.id, primary.step.id, { status })}
             onRemove={() => setNow(removeFromNow(now, primary.step.id))}
             onSwapToggle={() => setSwapFor((current) => (current === primary.step.id ? null : primary.step.id))}
             onSwap={(otherId) => {
@@ -45,22 +62,31 @@ export function NowView() {
             }}
           />
         ) : (
-          <p className="mt-4 text-[15px] text-[#6f6f6f]">Empty</p>
+          <>
+            <p className="mt-4 text-[15px] text-[#6f6f6f]">Empty</p>
+            <AddSlot ready={ready} onPlace={(id) => place(id, 'primary')} />
+          </>
         )}
       </section>
 
       <section className="mt-14" aria-label="Secondary">
         <h2 className="text-[13px] text-[#9a9a9a]">Secondary</h2>
-        {secondary.length === 0 ? <p className="mt-4 text-[15px] text-[#6f6f6f]">Empty · room for 3</p> : null}
-        <ul className="mt-2">
+        {secondary.length === 0 ? <p className="mt-4 text-[15px] text-[#6f6f6f]">Empty</p> : null}
+        <ul className="mt-1">
           {secondary.map((item) => (
             <li key={item.step.id}>
-              <SlotCard
+              <PlacedStep
                 item={item}
+                editing={editing === item.step.id}
                 swapping={swapFor === item.step.id}
                 others={othersFor(primary, secondary, item.step.id)}
+                onEdit={() => toggleEdit(item.step.id)}
+                onClose={() => {
+                  setEditing(null)
+                  setSwapFor(null)
+                }}
                 onPromote={() => setNow(promoteToPrimary(now, item.step.id))}
-                onDone={() => updateStep(item.goal.id, item.step.id, { status: 'done' })}
+                onStatus={(status) => updateStep(item.goal.id, item.step.id, { status })}
                 onRemove={() => setNow(removeFromNow(now, item.step.id))}
                 onSwapToggle={() => setSwapFor((current) => (current === item.step.id ? null : item.step.id))}
                 onSwap={(otherId) => {
@@ -72,34 +98,9 @@ export function NowView() {
           ))}
         </ul>
         {secondary.length > 0 && secondaryOpen ? (
-          <p className="mt-3 text-[13px] text-[#6f6f6f]">Room for {3 - secondary.length} more</p>
+          <p className="mt-4 text-[13px] text-[#6f6f6f]">Room for {3 - secondary.length} more</p>
         ) : null}
-      </section>
-
-      <section className="mt-16" aria-label="Add a step">
-        <h2 className="text-[13px] text-[#9a9a9a]">Add</h2>
-        {ready.length === 0 ? (
-          <p className="mt-4 text-[15px] text-[#6f6f6f]">No in-progress or unblocked steps to add.</p>
-        ) : (
-          <ul className="mt-4 grid gap-6">
-            {ready.map(({ goal, step }) => (
-              <li key={step.id} className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
-                <div className="min-w-0">
-                  <p className="text-[12px] text-[#6f6f6f]">{goal.title}</p>
-                  <p className="mt-1 text-[16px] leading-snug text-white">{step.title}</p>
-                </div>
-                <div className="flex gap-5">
-                  <TextButton type="button" disabled={!primaryOpen} className="disabled:opacity-30" onClick={() => place(step.id, 'primary')}>
-                    Primary
-                  </TextButton>
-                  <TextButton type="button" disabled={!secondaryOpen} className="disabled:opacity-30" onClick={() => place(step.id, 'secondary')}>
-                    Secondary
-                  </TextButton>
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
+        {secondaryOpen ? <AddSlot ready={ready} onPlace={(id) => place(id, 'secondary')} /> : null}
       </section>
     </div>
   )
@@ -125,56 +126,157 @@ function othersFor(primary: Placed | null, secondary: Placed[], selfId: string):
   return rows
 }
 
-function SlotCard({
+function PlacedStep({
   item,
+  editing,
   swapping,
   others,
-  onDone,
+  onEdit,
+  onClose,
+  onStatus,
   onRemove,
   onPromote,
   onSwapToggle,
   onSwap,
 }: {
   item: Placed
+  editing: boolean
   swapping: boolean
   others: Placed[]
-  onDone: () => void
+  onEdit: () => void
+  onClose: () => void
+  onStatus: (status: StepStatus) => void
   onRemove: () => void
   onPromote?: () => void
   onSwapToggle: () => void
   onSwap: (stepId: string) => void
 }) {
+  const panelId = useId()
+  const buttonId = `edit-${item.step.id}`
+  const tree = nowHierarchy(item.goal, item.step)
+
+  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key !== 'Escape') return
+    event.stopPropagation()
+    onClose()
+    document.getElementById(buttonId)?.focus()
+  }
+
   return (
-    <div className="mt-4 border-t border-white/10 pt-4">
-      <p className="text-[12px] text-[#6f6f6f]">{item.goal.title}</p>
-      <p className="mt-1 text-[1.35rem] leading-snug font-medium tracking-[-0.03em] text-balance">{item.step.title}</p>
-      <div className="mt-2 flex flex-wrap gap-x-5">
-        <TextButton type="button" onClick={onDone}>
-          Done
-        </TextButton>
-        {onPromote ? (
-          <TextButton type="button" onClick={onPromote}>
-            Make primary
-          </TextButton>
-        ) : null}
-        {others.length > 0 ? (
-          <TextButton type="button" aria-expanded={swapping} onClick={onSwapToggle}>
-            Swap
-          </TextButton>
-        ) : null}
-        <TextButton type="button" onClick={onRemove}>
-          Remove
-        </TextButton>
+    <div className="mt-4 border-t border-white/10 pt-4" onKeyDown={editing ? onKeyDown : undefined}>
+      <div className="flex items-start justify-between gap-3">
+        <StepTree node={tree} />
+        <button
+          id={buttonId}
+          type="button"
+          aria-label={`Edit ${item.step.title}`}
+          aria-expanded={editing}
+          aria-controls={editing ? panelId : undefined}
+          onClick={onEdit}
+          className="grid size-11 shrink-0 place-items-center text-[#9a9a9a] hover:text-white"
+        >
+          <PencilIcon />
+        </button>
       </div>
-      {swapping ? (
-        <div className="mt-1 flex flex-col items-start" role="group" aria-label={`Swap ${item.step.title} with`}>
-          {others.map((other) => (
-            <TextButton key={other.step.id} type="button" onClick={() => onSwap(other.step.id)}>
-              {other.step.title}
+      {editing ? (
+        <div id={panelId} className="mt-2 grid" role="group" aria-label={`Edit ${item.step.title}`}>
+          <div className="flex flex-wrap gap-x-5" role="group" aria-label="Status">
+            {STEP_STATUSES.map((status) => (
+              <TextButton
+                key={status}
+                type="button"
+                aria-pressed={item.step.status === status}
+                className={item.step.status === status ? 'text-white' : undefined}
+                onClick={() => onStatus(status)}
+              >
+                {STATUS_LABEL[status]}
+              </TextButton>
+            ))}
+          </div>
+          <div className="flex flex-wrap gap-x-5">
+            {onPromote ? (
+              <TextButton type="button" onClick={onPromote}>
+                Make primary
+              </TextButton>
+            ) : null}
+            {others.length > 0 ? (
+              <TextButton type="button" aria-expanded={swapping} onClick={onSwapToggle}>
+                Swap
+              </TextButton>
+            ) : null}
+            <TextButton type="button" onClick={onRemove}>
+              Remove
             </TextButton>
-          ))}
+          </div>
+          {swapping ? (
+            <div className="flex flex-col items-start" role="group" aria-label={`Swap ${item.step.title} with`}>
+              {others.map((other) => (
+                <TextButton key={other.step.id} type="button" onClick={() => onSwap(other.step.id)}>
+                  {other.step.title}
+                </TextButton>
+              ))}
+            </div>
+          ) : null}
         </div>
       ) : null}
     </div>
+  )
+}
+
+function AddSlot({
+  ready,
+  onPlace,
+}: {
+  ready: { goal: Goal; step: Step }[]
+  onPlace: (stepId: string) => void
+}) {
+  const [open, setOpen] = useState(false)
+  if (ready.length === 0) {
+    return <p className="mt-4 text-[15px] text-[#6f6f6f]">No in-progress or unblocked steps to add.</p>
+  }
+  return (
+    <div className="mt-3">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+        className="inline-flex min-h-11 items-center text-[15px] text-[#cfcfcf] hover:text-white"
+      >
+        Add a step
+      </button>
+      {open ? (
+        <ul className="mt-2 grid gap-4">
+          {ready.map(({ goal, step }) => (
+            <li key={step.id}>
+              <button type="button" onClick={() => onPlace(step.id)} className="block py-1 text-left">
+                <span className="block text-[12px] text-[#6f6f6f]">{goal.title}</span>
+                <span className="mt-1 block text-[16px] leading-snug text-white">{step.title}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  )
+}
+
+function PencilIcon() {
+  return (
+    <svg viewBox="0 0 16 16" className="size-4" aria-hidden="true">
+      <path
+        d="M9.4 2.9 13.1 6.6"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinecap="round"
+      />
+      <path
+        d="M2.6 13.4 3.2 10.6 10.8 3.1c.35-.35.95-.35 1.3 0l.8.8c.35.35.35.95 0 1.3L5.3 12.7 2.6 13.4z"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinejoin="round"
+      />
+    </svg>
   )
 }

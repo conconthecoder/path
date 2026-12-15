@@ -32,7 +32,7 @@ export function GraphView() {
     const pad = 48
     const nextZoom = clamp(
       Math.min((rect.width - pad * 2) / Math.max(layout.width, 1), (rect.height - pad * 2) / Math.max(layout.height, 1)),
-      0.28,
+      0.08,
       1.25,
     )
     setZoom(nextZoom)
@@ -44,8 +44,15 @@ export function GraphView() {
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => fit())
-    return () => window.cancelAnimationFrame(frame)
-    // Fit when the forest changes. Panning stays where the user left it otherwise.
+    const svg = svgRef.current
+    if (!svg || typeof ResizeObserver === 'undefined') return () => window.cancelAnimationFrame(frame)
+    const observer = new ResizeObserver(() => fit())
+    observer.observe(svg)
+    return () => {
+      window.cancelAnimationFrame(frame)
+      observer.disconnect()
+    }
+    // Fit when the forest or the column changes. Panning stays where the user left it otherwise.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signature])
 
@@ -58,7 +65,7 @@ export function GraphView() {
       const pointX = event.clientX - rect.left
       const pointY = event.clientY - rect.top
       const current = viewRef.current.zoom
-      const next = clamp(current * (event.deltaY < 0 ? 1.08 : 1 / 1.08), 0.25, 2.2)
+      const next = clamp(current * (event.deltaY < 0 ? 1.08 : 1 / 1.08), 0.08, 2.2)
       setZoom(next)
       setPan({
         x: pointX - ((pointX - viewRef.current.panX) / current) * next,
@@ -76,7 +83,7 @@ export function GraphView() {
     const pointX = rect.width / 2
     const pointY = rect.height / 2
     const current = viewRef.current.zoom
-    const next = clamp(current * factor, 0.25, 2.2)
+    const next = clamp(current * factor, 0.08, 2.2)
     setZoom(next)
     setPan({
       x: pointX - ((pointX - viewRef.current.panX) / current) * next,
@@ -109,7 +116,7 @@ export function GraphView() {
         <svg
           ref={svgRef}
           data-testid="overview-graph"
-          className="relative left-1/2 mt-4 h-[72vh] min-h-[420px] w-screen max-w-[100vw] -translate-x-1/2 cursor-grab touch-none border-y border-white/10 active:cursor-grabbing"
+          className="mt-4 h-[min(46vh,22rem)] min-h-[220px] w-full cursor-grab touch-none border-y border-white/10 active:cursor-grabbing"
           onPointerDown={(event) => {
             if (event.button !== 0) return
             const target = event.target as Element
