@@ -6,7 +6,6 @@ import {
   documentForWrite,
   interpretFile,
   planFileOnFocus,
-  planFilePush,
   planFileWrite,
 } from './file-sync.ts'
 import {
@@ -16,7 +15,6 @@ import {
   deleteStep as removeStep,
   emptyHub,
   importGoals,
-  mergeHub,
   placeGoalSteps,
   reorderGoalSteps,
   sameHubContent,
@@ -56,6 +54,7 @@ import {
 } from './local-file.ts'
 import { cleanSettings, loadSettings, saveSettings, type SyncSettings } from './settings.ts'
 import { pullHub, pushHub } from './sync-client.ts'
+import { pollDelay, syncOnce, type SyncProblem } from './sync-once.ts'
 import { clearStoredGoals, loadState, persistCache, type SyncMeta } from './storage.ts'
 
 export type FileLink = {
@@ -81,6 +80,8 @@ type Store = {
   saveMessage: string | null
   syncStatus: SyncStatus
   syncMessage: string | null
+  syncProblem: SyncProblem | null
+  retrySync: () => void
   syncSettings: SyncSettings
   syncFromMac: boolean
   saveSyncSettings: (settings: SyncSettings) => void
@@ -139,6 +140,8 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
     isDesktopShell() || loadSettings().token ? 'syncing' : 'local',
   )
   const [syncMessage, setSyncMessage] = useState<string | null>(null)
+  const [syncProblem, setSyncProblem] = useState<SyncProblem | null>(null)
+  const [halted, setHalted] = useState(false)
   const [fileLink, setFileLink] = useState<FileLink | null>(null)
   const [fileNotice, setFileNotice] = useState<string | null>(null)
   const [fileReady, setFileReady] = useState(false)
@@ -152,6 +155,7 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
   const skipSave = useRef(!(initial.kind === 'ready' && initial.migrated))
   const syncing = useRef(false)
   const queued = useRef(false)
+  const haltedRef = useRef(false)
   const syncTimer = useRef<number | null>(null)
   // Written during render so a sync that resolves later still sees an edit made in between.
   // oxlint-disable-next-line react/refs
@@ -219,6 +223,15 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const runSync = useCallback(async function syncNow() {
+    const halt = (problem: SyncProblem) => {
+      haltedRef.current = true
+      queued.current = false
+      setHalted(true)
+      setSyncProblem(problem)
+      setSyncStatus('error')
+      setSyncMessage(null)
+    }
+    if (haltedRef.current) return
     if (syncing.current) {
       queued.current = true
       return
@@ -226,80 +239,78 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
     syncing.current = true
     try {
       await readLinkedFile()
+      if (haltedRef.current) return
       const active = settingsRef.current
       if (!active.token) {
         setSyncStatus('local')
         setSyncMessage(null)
+        setSyncProblem(null)
         return
       }
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-        setSyncStatus('offline')
-        setSyncMessage(null)
+        halt({ status: null, at: new Date().toISOString(), reason: 'Couldn’t reach Path.' })
         return
       }
       setSyncStatus('syncing')
-      for (let attempt = 0; attempt < 4; attempt += 1) {
-        const mark = localRef.current
-        const pulled = await pullHub(active)
-        if (!pulled.ok) {
-          setSyncStatus(pulled.offline ? 'offline' : 'error')
-          setSyncMessage(pulled.offline ? null : pulled.message)
-          return
-        }
-        if (localRef.current !== mark) {
-          queued.current = true
-          break
-        }
-        let merged: HubState
-        let shouldPush = false
-        try {
-          const held = heldFile.current
-          if (held) {
-            const plan = planFilePush(documentForWrite(snapshotFrom(mark), held), pulled.state, mark.base)
-            merged = plan.state
-            shouldPush = plan.push
-          } else {
-            merged = mergeHub(toHub(mark), pulled.state, mark.base)
-            shouldPush = !sameHubContent(merged, pulled.state)
-          }
-        } catch (error) {
-          setSyncStatus('error')
-          setSyncMessage(error instanceof Error ? error.message : 'Couldn’t merge with Path.')
-          return
-        }
-        let finalState = pulled.state
-        if (shouldPush) {
-          const pushed = await pushHub(active, merged, pulled.state.revision)
-          if (!pushed.ok && pushed.conflict) continue
-          if (!pushed.ok) {
-            setSyncStatus('error')
-            setSyncMessage(pushed.message)
-            return
-          }
-          finalState = pushed.state
-        }
-        if (localRef.current !== mark) {
-          queued.current = true
-          break
-        }
-        heldFile.current = null
-        applyHub(finalState, finalState)
-        setSyncStatus('synced')
-        setSyncMessage(null)
+      const mark = localRef.current
+      const revision = mark.base && mark.base.revision === mark.revision ? mark.revision : null
+      const result = await syncOnce({
+        local: toHub(mark),
+        base: mark.base,
+        heldFile: heldFile.current,
+        at: new Date().toISOString(),
+        pull: async () => {
+          const pulled = await pullHub(active, revision)
+          if (!pulled.ok) return { ok: false, status: pulled.status, message: pulled.message }
+          if (pulled.notModified) return { ok: true, notModified: true }
+          return { ok: true, notModified: false, state: pulled.state }
+        },
+        push: async (state, expected) => {
+          const pushed = await pushHub(active, state, expected)
+          if (!pushed.ok) return { ok: false, status: pushed.status, message: pushed.message }
+          return { ok: true, state: pushed.state }
+        },
+      })
+      if (haltedRef.current) return
+      if (!result.ok) {
+        halt(result.problem)
         return
       }
-      if (!queued.current) {
-        setSyncStatus('error')
-        setSyncMessage('The hub kept changing. Path will try again.')
+      if (localRef.current !== mark) {
+        queued.current = true
+        return
       }
+      heldFile.current = null
+      applyHub(result.state, result.state)
+      setSyncStatus('synced')
+      setSyncMessage(null)
+      setSyncProblem(null)
     } finally {
       syncing.current = false
-      if (queued.current) {
+      if (queued.current && !haltedRef.current) {
         queued.current = false
-        void syncNow()
+        if (syncTimer.current !== null) window.clearTimeout(syncTimer.current)
+        syncTimer.current = window.setTimeout(() => {
+          syncTimer.current = null
+          void syncNow()
+        }, 600)
       }
     }
   }, [applyHub])
+
+  const retrySyncRef = useRef<() => void>(() => {})
+  // oxlint-disable-next-line react/refs -- keep one stable retry callback for context while the body can see the latest setters
+  retrySyncRef.current = () => {
+    haltedRef.current = false
+    queued.current = false
+    setHalted(false)
+    setSyncProblem(null)
+    setSyncMessage(null)
+    setSyncStatus('syncing')
+  }
+  const retrySync = useCallback(() => {
+    retrySyncRef.current()
+  }, [])
 
   async function readLinkedFile(): Promise<void> {
     const handle = fileHandle.current
@@ -409,6 +420,7 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
     setSaveMessage(result.ok ? null : result.message)
     if (origin.current === 'user') {
       origin.current = 'load'
+      if (haltedRef.current) return
       if (syncTimer.current !== null) window.clearTimeout(syncTimer.current)
       syncTimer.current = window.setTimeout(() => {
         syncTimer.current = null
@@ -462,24 +474,57 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
     const hasToken = settings.token !== ''
     const hasFile = fileLink?.permission === 'granted'
     if (!hasToken && !hasFile) return
-    // oxlint-disable-next-line react/set-state-in-effect -- sync talks to the hub, then records the result
-    void runSync()
+    if (halted) return
+    let interval: number | null = null
+    const stopInterval = () => {
+      if (interval !== null) window.clearInterval(interval)
+      interval = null
+    }
+    const startInterval = () => {
+      const delay = pollDelay({
+        visible: document.visibilityState !== 'hidden',
+        halted: haltedRef.current,
+        hasToken,
+      })
+      if (delay === null || interval !== null) return
+      interval = window.setInterval(() => {
+        if (document.visibilityState === 'hidden' || haltedRef.current) return
+        void runSync()
+      }, delay)
+    }
     const kick = () => {
-      if (document.visibilityState === 'hidden') return
+      if (document.visibilityState === 'hidden' || haltedRef.current) return
       void runSync()
     }
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        stopInterval()
+        return
+      }
+      kick()
+      startInterval()
+    }
     window.addEventListener('focus', kick)
-    document.addEventListener('visibilitychange', kick)
-    if (hasToken) window.addEventListener('online', kick)
-    const interval = hasToken ? window.setInterval(() => void runSync(), 30_000) : null
+    document.addEventListener('visibilitychange', onVisibility)
+    if (document.visibilityState !== 'hidden') {
+      // oxlint-disable-next-line react/set-state-in-effect -- sync talks to the hub, then records the result
+      kick()
+      startInterval()
+    }
     return () => {
       window.removeEventListener('focus', kick)
-      document.removeEventListener('visibilitychange', kick)
-      if (hasToken) window.removeEventListener('online', kick)
-      if (interval !== null) window.clearInterval(interval)
+      document.removeEventListener('visibilitychange', onVisibility)
+      stopInterval()
       if (syncTimer.current !== null) window.clearTimeout(syncTimer.current)
     }
-  }, [corrupt, desktopReady, settings.token, settings.apiUrl, fileLink?.permission, runSync])
+  }, [corrupt, desktopReady, halted, settings.token, settings.apiUrl, fileLink?.permission, runSync])
+
+  useEffect(() => {
+    if (!haltedRef.current) return
+    haltedRef.current = false
+    setHalted(false)
+    setSyncProblem(null)
+  }, [settings.token])
 
   const saveSyncSettings = useCallback((next: SyncSettings) => {
     let cleaned = cleanSettings(next)
@@ -702,6 +747,8 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
       saveMessage,
       syncStatus: !desktopReady ? 'syncing' : settings.token ? syncStatus : 'local',
       syncMessage: settings.token ? syncMessage : null,
+      syncProblem: settings.token ? syncProblem : null,
+      retrySync,
       syncSettings: settings,
       syncFromMac,
       saveSyncSettings,
@@ -733,6 +780,8 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
       desktopReady,
       syncStatus,
       syncMessage,
+      syncProblem,
+      retrySync,
       settings,
       syncFromMac,
       saveSyncSettings,

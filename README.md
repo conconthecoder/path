@@ -32,7 +32,7 @@ On launch the Mac app reads `~/.config/path/token` (one line, trimmed) and talks
 
 ## Sync
 
-The deployed app can share one hub. Open **Sync** and paste `PATH_API_TOKEN` once, or open a setup link from a device that already has it. The link looks like `https://path-sage.vercel.app/#/settings?key=...`. It contains the token. Opening it saves the key, starts sync, and strips the key from the address bar. Without a token, nothing leaves the browser. With it, this device pulls when you open or focus Path and pushes local edits.
+The deployed app can share one hub. Open **Sync** and paste `PATH_API_TOKEN` once, or open a setup link from a device that already has it. The link looks like `https://path-sage.vercel.app/#/settings?key=...`. It contains the token. Opening it saves the key, starts sync, and strips the key from the address bar. Without a token, nothing leaves the browser. With it, this device pulls while the tab is visible — on open, on focus, and about every 90 seconds — and pushes local edits. A conflict or a failed request stops sync until you tap **Try again** or reload.
 
 In Chrome or Edge, Sync can also **Link local file**. Path keeps that `path.json` updated and reads it when you come back. A higher revision, or the same revision with a later `updatedAt`, is applied and pushed. Invalid JSON is left alone. Safari cannot link a file. The shape of the file is the hub document in [API.md](API.md).
 
