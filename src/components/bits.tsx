@@ -143,7 +143,9 @@ export function GripIcon() {
 }
 
 export function SourceTag({ source }: { source: string }) {
-  return <span className="text-[12px] text-[#6f6f6f]">{sourceTag(source)}</span>
+  const label = sourceTag(source)
+  if (!label) return null
+  return <span className="text-[12px] text-[#6f6f6f]">{label}</span>
 }
 
 export function MoreIcon() {

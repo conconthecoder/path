@@ -3,18 +3,18 @@ export type SourceSection = {
   label: string
 }
 
-const SECTION_ORDER = ['mark', 'exec', 'agents', 'mine']
+const SECTION_ORDER = ['mark', 'exec', 'agents', 'app']
 
 export function sectionForSource(source: string): SourceSection {
   if (source === 'mark') return { id: 'mark', label: 'Mark' }
   if (source === 'exec') return { id: 'exec', label: 'Exec function' }
   if (source === 'agent' || source.startsWith('agent:')) return { id: 'agents', label: 'Agents' }
-  if (source === 'app' || source === '') return { id: 'mine', label: 'Mine' }
+  if (source === 'app' || source === '') return { id: 'app', label: '' }
   return { id: `source:${source}`, label: source }
 }
 
 export function sourceTag(source: string): string {
-  if (source === 'app' || source === '') return 'Mine'
+  if (source === 'app' || source === '') return ''
   if (source === 'mark') return 'Mark'
   if (source === 'exec') return 'Exec'
   if (source.startsWith('agent:')) {

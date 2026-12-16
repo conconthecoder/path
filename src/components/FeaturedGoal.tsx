@@ -1,0 +1,38 @@
+import { featuredStatusLabel, featuredStepPreview, summarizeWhy } from '../featured.ts'
+import { progressOf, type Goal } from '../model.ts'
+import { hrefFor } from '../routes.ts'
+import { Link } from '../router.tsx'
+import { Progress } from './bits.tsx'
+
+export function FeaturedGoal({ goal }: { goal: Goal }) {
+  const summary = summarizeWhy(goal.why)
+  const progress = progressOf(goal)
+  const preview = featuredStepPreview(goal)
+
+  return (
+    <Link
+      href={hrefFor({ name: 'goal', id: goal.id })}
+      data-testid="featured-goal"
+      className="mt-12 block border border-white/15 px-5 py-6 sm:px-6 sm:py-7"
+    >
+      <h2 className="text-[1.75rem] font-medium tracking-[-0.03em] text-balance break-words sm:text-[2rem]">
+        {goal.title}
+      </h2>
+      {summary ? <p className="mt-2 truncate text-[15px] text-[#9a9a9a]">{summary}</p> : null}
+      <div className="mt-6">
+        <Progress done={progress.done} total={progress.total} />
+      </div>
+      {preview.steps.length > 0 ? (
+        <ul className="mt-6 grid gap-3">
+          {preview.steps.map((step) => (
+            <li key={step.id} data-testid="featured-step" className="flex gap-4 text-[15px] leading-snug">
+              <span className="w-[6.5rem] shrink-0 text-[#6f6f6f]">{featuredStatusLabel(step.status)}</span>
+              <span className="min-w-0 break-words text-white">{step.title}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {preview.more > 0 ? <p className="mt-4 text-[13px] text-[#6f6f6f]">+{preview.more} more</p> : null}
+    </Link>
+  )
+}

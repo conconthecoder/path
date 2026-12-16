@@ -5,6 +5,7 @@ import { clearFocusStep, peekFocusStep } from '../focus.ts'
 import { hrefFor } from '../routes.ts'
 import { Link, useRoute } from '../router.tsx'
 import { Check, Field, Progress, QuietInput, SourceTag, TextButton } from '../components/bits.tsx'
+import { sourceTag } from '../sources.ts'
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx'
 import { GoalGraph } from '../components/GoalGraph.tsx'
 import { LineField } from '../components/LineField.tsx'
@@ -69,10 +70,12 @@ export function GoalView({ id, graph = false }: { id: string; graph?: boolean })
         All goals
       </Link>
       {goal.archived ? <p className="mt-8 text-[13px] text-[#9a9a9a]">Archived</p> : null}
-      <p className={goal.archived ? 'mt-2' : 'mt-8'}>
-        <SourceTag source={goal.source} />
-      </p>
-      <h1 className="mt-3">
+      {sourceTag(goal.source) ? (
+        <p className={goal.archived ? 'mt-2' : 'mt-8'}>
+          <SourceTag source={goal.source} />
+        </p>
+      ) : null}
+      <h1 className={goal.archived || sourceTag(goal.source) ? 'mt-3' : 'mt-8'}>
         <LineField
           value={goal.title}
           label="Goal name"

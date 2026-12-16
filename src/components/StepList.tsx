@@ -27,6 +27,7 @@ import {
   type StepStatus,
 } from '../model.ts'
 import { useGoals } from '../goals.tsx'
+import { sourceTag } from '../sources.ts'
 import { Check, GripIcon, MoreIcon, SourceTag, TextButton } from './bits.tsx'
 import { LineField } from './LineField.tsx'
 import { Button } from '@/components/ui/button'
@@ -238,7 +239,7 @@ function StepRow({
             )}
           />
         )}
-        {step.source !== goal.source ? (
+        {step.source !== goal.source && sourceTag(step.source) ? (
           <p className="pb-1">
             <SourceTag source={step.source} />
           </p>

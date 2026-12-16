@@ -22,7 +22,7 @@ Deployment protection on the Path project is off, so this host answers with JSON
 
 | Token | Where it shows in Path |
 | --- | --- |
-| `app` | Mine |
+| `app` | No label. These are the goals created in Path. |
 | `mark` | Mark |
 | `exec` | Exec function |
 | `agent:t3` | Agents, tagged T3 |

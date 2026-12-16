@@ -1,5 +1,6 @@
 import { SourceTag } from '../components/bits.tsx'
 import { useGoals } from '../goals.tsx'
+import { sourceTag } from '../sources.ts'
 
 export function ActivitySection() {
   const { activity } = useGoals()
@@ -18,8 +19,8 @@ export function ActivitySection() {
           {rows.map((entry) => (
             <li key={entry.id}>
               <p className="text-[13px] text-[#6f6f6f]">
-                <SourceTag source={entry.actor} />
-                <span className="ml-3 tabular-nums">{formatWhen(entry.at)}</span>
+                {sourceTag(entry.actor) ? <SourceTag source={entry.actor} /> : null}
+                <span className={sourceTag(entry.actor) ? 'ml-3 tabular-nums' : 'tabular-nums'}>{formatWhen(entry.at)}</span>
               </p>
               <p className="mt-1 text-[16px] leading-snug">{entry.summary}</p>
             </li>
