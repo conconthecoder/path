@@ -1,5 +1,6 @@
 import type { ComponentProps, ReactNode } from 'react'
 import { sourceTag } from '../sources.ts'
+import type { StepStatus } from '../model.ts'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -58,6 +59,28 @@ export function Field({
   )
 }
 
+export function statusMarkClass(status: StepStatus): string {
+  if (status === 'done') return 'border-white bg-white shadow-[0_0_8px_rgba(255,255,255,0.9)]'
+  if (status === 'in-progress') return 'border-white/80 bg-transparent shadow-[0_0_10px_rgba(255,255,255,0.8)]'
+  if (status === 'blocked') return 'border-[#ff3b30] bg-transparent'
+  return 'border-white/25 bg-transparent'
+}
+
+const STATUS_WORD: Record<StepStatus, string> = {
+  'not-started': 'Not started',
+  'in-progress': 'In progress',
+  blocked: 'Blocked',
+  done: 'Done',
+}
+
+export function StatusMark({ status, label, onCycle }: { status: StepStatus; label: string; onCycle: () => void }) {
+  return (
+    <button type="button" aria-label={`${STATUS_WORD[status]}. ${label}`} onClick={onCycle} className="grid size-11 shrink-0 place-items-center">
+      <span className={cn('size-[18px] rounded-full border', statusMarkClass(status))} />
+    </button>
+  )
+}
+
 export function Check({
   checked,
   tone = checked ? 'done' : 'idle',
@@ -82,10 +105,10 @@ export function Check({
       <span
         className={cn(
           'grid size-[18px] place-items-center rounded-full border bg-transparent',
-          filled && 'check-pop border-white bg-white',
-          tone === 'idle' && 'border-white/50',
-          tone === 'active' && 'border-[#c8b99a]',
-          tone === 'blocked' && 'border-dashed border-white/50',
+          filled && 'check-pop border-white bg-white shadow-[0_0_8px_rgba(255,255,255,0.9)]',
+          tone === 'idle' && 'border-white/25',
+          tone === 'active' && 'border-white/80 shadow-[0_0_10px_rgba(255,255,255,0.8)]',
+          tone === 'blocked' && 'border-[#ff3b30]',
         )}
       >
         {filled ? (
@@ -99,8 +122,6 @@ export function Check({
               strokeLinejoin="round"
             />
           </svg>
-        ) : tone === 'active' ? (
-          <span className="size-1.5 rounded-full bg-[#c8b99a]" />
         ) : null}
       </span>
     </button>

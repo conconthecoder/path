@@ -1,20 +1,28 @@
 import { useEffect, useId, useState, type FormEvent } from 'react'
-import { goalCategories, LIMITS } from '../model.ts'
+import { LIMITS } from '../model.ts'
 import { useGoals } from '../goals.tsx'
 import { markFocusStep } from '../focus.ts'
 import { hrefFor } from '../routes.ts'
 import { useRoute } from '../router.tsx'
 import { Field, QuietInput, SolidButton, TextButton } from './bits.tsx'
 
-export function GoalComposer({ label = 'New goal', testId = 'new-goal', quiet = false }: { label?: string; testId?: string; quiet?: boolean }) {
-  const { addGoal, goals } = useGoals()
+export function GoalComposer({
+  label = 'New goal',
+  testId = 'new-goal',
+  quiet = false,
+  stay = false,
+}: {
+  label?: string
+  testId?: string
+  quiet?: boolean
+  stay?: boolean
+}) {
+  const { addGoal } = useGoals()
   const { navigate } = useRoute()
   const [open, setOpen] = useState(false)
   const [title, setTitle] = useState('')
   const [why, setWhy] = useState('')
   const [targetDate, setTargetDate] = useState('')
-  const [categorized, setCategorized] = useState(false)
-  const [category, setCategory] = useState('')
   const [error, setError] = useState<string | null>(null)
   const titleId = useId()
   const whyId = useId()
@@ -49,24 +57,20 @@ export function GoalComposer({ label = 'New goal', testId = 'new-goal', quiet = 
     setTitle('')
     setWhy('')
     setTargetDate('')
-    setCategorized(false)
-    setCategory('')
     setError(null)
     setOpen(false)
   }
 
-  const categories = goalCategories(goals)
-  const categoryName = categorized ? category.trim() : ''
-
   function submit(event: FormEvent) {
     event.preventDefault()
     if (!title.trim()) return
-    if (categorized && !categoryName) return
     try {
-      const goal = addGoal({ title, why, targetDate: targetDate || null, category: categoryName })
-      markFocusStep(goal.id)
+      const goal = addGoal({ title, why, targetDate: targetDate || null })
       reset()
-      navigate(hrefFor({ name: 'goal', id: goal.id }))
+      if (!stay) {
+        markFocusStep(goal.id)
+        navigate(hrefFor({ name: 'goal', id: goal.id }))
+      }
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Could not add that goal.')
     }
@@ -120,56 +124,9 @@ export function GoalComposer({ label = 'New goal', testId = 'new-goal', quiet = 
           className="w-fit"
         />
       </Field>
-      <div>
-        <p className="text-[13px] text-[#9a9a9a]">Category</p>
-        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2" role="group" aria-label="Category choice">
-          <button
-            type="button"
-            aria-pressed={!categorized}
-            className={!categorized ? 'text-[14px] text-white' : 'text-[14px] text-[#6f6f6f] hover:text-white'}
-            onClick={() => setCategorized(false)}
-          >
-            Uncategorized
-          </button>
-          <button
-            type="button"
-            aria-pressed={categorized}
-            className={categorized ? 'text-[14px] text-white' : 'text-[14px] text-[#6f6f6f] hover:text-white'}
-            onClick={() => setCategorized(true)}
-          >
-            Categorized
-          </button>
-        </div>
-        {categorized ? (
-          <div className="mt-4">
-            <QuietInput
-              value={category}
-              aria-label="Category name"
-              maxLength={LIMITS.category}
-              placeholder="Category"
-              onChange={(event) => setCategory(event.target.value)}
-            />
-            {categories.length > 0 ? (
-              <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2">
-                {categories.map((name) => (
-                  <button
-                    key={name}
-                    type="button"
-                    aria-pressed={category === name}
-                    className={category === name ? 'text-[14px] text-white' : 'text-[14px] text-[#6f6f6f] hover:text-white'}
-                    onClick={() => setCategory(name)}
-                  >
-                    {name}
-                  </button>
-                ))}
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
       {error ? <p className="text-[14px] text-[#9a9a9a]">{error}</p> : null}
       <div className="flex items-center gap-8">
-        <SolidButton type="submit" disabled={!title.trim() || (categorized && !categoryName)}>
+        <SolidButton type="submit" disabled={!title.trim()}>
           Add goal
         </SolidButton>
         <TextButton type="button" onClick={reset}>

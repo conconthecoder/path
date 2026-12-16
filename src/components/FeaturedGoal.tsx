@@ -1,8 +1,9 @@
-import { featuredStatusLabel, featuredStepPreview, summarizeWhy } from '../featured.ts'
+import { featuredStepPreview, summarizeWhy } from '../featured.ts'
 import { progressOf, type Goal } from '../model.ts'
 import { hrefFor } from '../routes.ts'
 import { Link } from '../router.tsx'
-import { Progress } from './bits.tsx'
+import { Progress, statusMarkClass } from './bits.tsx'
+import { cn } from '@/lib/utils'
 
 export function FeaturedGoal({ goal }: { goal: Goal }) {
   const summary = summarizeWhy(goal.why)
@@ -25,8 +26,8 @@ export function FeaturedGoal({ goal }: { goal: Goal }) {
       {preview.steps.length > 0 ? (
         <ul className="mt-6 grid gap-3">
           {preview.steps.map((step) => (
-            <li key={step.id} data-testid="featured-step" className="flex gap-4 text-[15px] leading-snug">
-              <span className="w-[6.5rem] shrink-0 text-[#6f6f6f]">{featuredStatusLabel(step.status)}</span>
+            <li key={step.id} data-testid="featured-step" className="flex items-center gap-3 text-[15px] leading-snug">
+              <span aria-hidden="true" className={cn('size-[10px] shrink-0 rounded-full border', statusMarkClass(step.status))} />
               <span className="min-w-0 break-words text-white">{step.title}</span>
             </li>
           ))}

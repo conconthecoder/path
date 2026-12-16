@@ -5,6 +5,7 @@ import {
   blockingSteps,
   canLink,
   countStatuses,
+  emptyNow,
   createGoal,
   effectiveStatus,
   formatTarget,
@@ -12,6 +13,7 @@ import {
   LIMITS,
   layoutPositions,
   moveItem,
+  nextStatus,
   nextStep,
   parseBackup,
   parseDocument,
@@ -423,5 +425,49 @@ describe('nested steps', () => {
     expect(positions.get('child')!.x).toBeGreaterThan(positions.get('parent')!.x)
     expect(positions.get('child')!.x - positions.get('parent')!.x).toBeLessThan(GRAPH.column)
     expect(positions.get('child')!.y).toBeGreaterThan(positions.get('parent')!.y)
+  })
+})
+
+describe('daily list', () => {
+  it('reads a backup that has no daily list', () => {
+    expect(parseDocument({ app: 'path', version: 3, goals: [] }).days).toEqual([])
+  })
+
+  it('keeps a nested to-do through export and import', () => {
+    const days = [
+      {
+        date: '2026-12-16',
+        items: [
+          {
+            id: 'a',
+            title: 'Call',
+            done: false,
+            parentId: null,
+            updatedAt: '2026-12-16T00:00:00.000Z',
+            updatedBy: 'app',
+          },
+          {
+            id: 'b',
+            title: 'Leave a message',
+            done: false,
+            parentId: 'a',
+            updatedAt: '2026-12-16T00:00:00.000Z',
+            updatedBy: 'app',
+          },
+        ],
+      },
+    ]
+    const restored = parseDocument(JSON.parse(JSON.stringify(toBackup([], new Date('2026-12-16T12:00:00.000Z'), emptyNow(), days))))
+    expect(restored.days[0]?.items.map((item) => [item.id, item.parentId])).toEqual([
+      ['a', null],
+      ['b', 'a'],
+    ])
+  })
+
+  it('cycles a status', () => {
+    expect(nextStatus('not-started')).toBe('in-progress')
+    expect(nextStatus('in-progress')).toBe('blocked')
+    expect(nextStatus('blocked')).toBe('done')
+    expect(nextStatus('done')).toBe('not-started')
   })
 })

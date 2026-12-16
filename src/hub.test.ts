@@ -10,7 +10,9 @@ import {
   parseHubState,
   replaceHub,
   setGoalArchived,
+  deleteTodo,
   setNowBoard,
+  upsertTodo,
   setStepStatus,
   upsertGoal,
   upsertStep,
@@ -137,6 +139,19 @@ describe('hub writes', () => {
     state = deleteStep(state, 'g', 'p', 'app', at('03'))
     expect(state.goals[0]?.steps.find((step) => step.id === 'c')?.parentId).toBeNull()
     expect(() => upsertStep(state, { goalId: 'g', id: 'c', parentId: 'c' }, 'app', at('04'))).toThrow(/contain itself/)
+  })
+
+  it('keeps a daily to-do, and a later check wins a merge', () => {
+    let state = upsertTodo(emptyHub(), { date: '2026-12-16', id: 'a', title: 'Call' }, 'app', at('01'))
+    state = upsertTodo(state, { date: '2026-12-16', id: 'b', title: 'Leave a message', parentId: 'a' }, 'app', at('02'))
+    expect(state.days[0]?.items.find((item) => item.id === 'b')?.parentId).toBe('a')
+    state = deleteTodo(state, 'a', 'app', at('03'))
+    expect(state.days[0]?.items.find((item) => item.id === 'b')?.parentId).toBeNull()
+    expect(state.tombstones.some((item) => item.kind === 'todo' && item.id === 'a')).toBe(true)
+    const checked = upsertTodo(emptyHub(), { date: '2026-12-16', id: 'a', title: 'Call', done: true }, 'app', at('05'))
+    const renamed = upsertTodo(emptyHub(), { date: '2026-12-16', id: 'a', title: 'Call home' }, 'app', at('04'))
+    expect(mergeHub(checked, renamed, emptyHub()).days[0]?.items[0]).toMatchObject({ title: 'Call', done: true })
+    expect(parseHubState({ version: 3, goals: [] }).days).toEqual([])
   })
 
   it('rejects a dependency cycle and a missing goal', () => {

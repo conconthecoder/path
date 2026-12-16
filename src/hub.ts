@@ -10,6 +10,7 @@ import {
   arrangedSteps,
   createId,
   dependencyWouldCycle,
+  dayItems,
   emptyNow,
   isAncestor,
   isIsoDate,
@@ -21,6 +22,10 @@ import {
   resolveSource,
   sameNowSlots,
   settleSteps,
+  settleTodos,
+  TODO_DAY_LIMIT,
+  TODO_LIMIT,
+  todayKey,
   NATURES,
   PRIORITIES,
   settledPositions,
@@ -30,6 +35,8 @@ import {
   type Priority,
   type Step,
   type StepStatus,
+  type TodoDay,
+  type TodoItem,
 } from './model.ts'
 
 export const ACTIVITY_LIMIT = 400
@@ -55,7 +62,7 @@ export class PreconditionError extends Error {
 
 export type Tombstone = {
   id: string
-  kind: 'goal' | 'step'
+  kind: 'goal' | 'step' | 'todo'
   goalId: string | null
   at: string
   by: string
@@ -68,6 +75,8 @@ export type ActivityAction =
   | 'archive-goal'
   | 'delete-goal'
   | 'delete-step'
+  | 'upsert-todo'
+  | 'delete-todo'
   | 'import'
 
 export type Activity = {
@@ -87,6 +96,7 @@ export type HubState = {
   updatedAt: string
   goals: Goal[]
   now: NowBoard
+  days: TodoDay[]
   tombstones: Tombstone[]
   activity: Activity[]
 }
@@ -133,6 +143,8 @@ const ACTIONS = new Set<ActivityAction>([
   'archive-goal',
   'delete-goal',
   'delete-step',
+  'upsert-todo',
+  'delete-todo',
   'import',
 ])
 
@@ -144,6 +156,7 @@ export function emptyHub(now = new Date(0)): HubState {
     updatedAt: now.toISOString(),
     goals: [],
     now: emptyNow(),
+    days: [],
     tombstones: [],
     activity: [],
   }
@@ -157,15 +170,18 @@ export function parseHubState(data: unknown): HubState {
   const record = objectRecord(data, 'State could not be read.')
   let goals: Goal[]
   let nowBoard: NowBoard
+  let days: TodoDay[]
   try {
     const document = parseDocument({
       app: record.app ?? BACKUP_APP,
       version: typeof record.version === 'number' ? record.version : BACKUP_VERSION,
       goals: record.goals ?? [],
       now: record.now,
+      days: record.days,
     })
     goals = document.goals
     nowBoard = document.now
+    days = document.days
   } catch (error) {
     throw new HubError(400, error instanceof Error ? error.message : 'State could not be read.')
   }
@@ -177,6 +193,7 @@ export function parseHubState(data: unknown): HubState {
     updatedAt: readTimestamp(record.updatedAt, new Date(0).toISOString()),
     goals,
     now: nowBoard,
+    days,
     tombstones: parseTombstones(record.tombstones),
     activity: parseActivity(record.activity),
   }
@@ -479,6 +496,7 @@ export function importGoals(
   actor: string,
   now = new Date(),
   board?: NowBoard,
+  days?: readonly TodoDay[],
 ): HubState {
   assertWithinLimits(incoming)
   const by = resolveSource(actor)
@@ -505,6 +523,16 @@ export function importGoals(
     tombstones = dropTombstone(tombstones, 'goal', goal.id)
     for (const step of goal.steps) tombstones = dropTombstone(tombstones, 'step', step.id)
   }
+  const nextDays = days === undefined ? state.days : settleImportedDays(days)
+  if (days !== undefined) {
+    const kept = new Set(nextDays.flatMap((day) => day.items.map((item) => item.id)))
+    for (const day of state.days) {
+      for (const item of day.items) {
+        if (!kept.has(item.id)) tombstones = putTombstone(tombstones, { id: item.id, kind: 'todo', goalId: null, at, by })
+      }
+    }
+    for (const id of kept) tombstones = dropTombstone(tombstones, 'todo', id)
+  }
   const goals = incoming.map((goal) => {
     const previous = state.goals.find((item) => item.id === goal.id)
     const steps = goal.steps.map((step) => {
@@ -522,7 +550,7 @@ export function importGoals(
     return { ...stamped, updatedAt: at }
   })
   const nowBoard = pruneNow(board ? { ...board, updatedAt: at, updatedBy: by } : state.now, goals)
-  if (sameHubContent({ ...state, goals, tombstones, now: nowBoard }, state)) return state
+  if (sameHubContent({ ...state, goals, tombstones, now: nowBoard, days: nextDays }, state)) return state
   return commitChange(state, {
     at,
     actor: by,
@@ -533,6 +561,7 @@ export function importGoals(
     goals,
     tombstones,
     now: nowBoard,
+    days: nextDays,
   })
 }
 
@@ -549,6 +578,89 @@ export function setNowBoard(state: HubState, board: NowBoard, actor: string, now
   }
 }
 
+export type TodoInput = {
+  date?: string
+  id?: string
+  title?: string
+  done?: boolean
+  parentId?: string | null
+}
+
+export function upsertTodo(state: HubState, input: TodoInput, actor: string, now = new Date()): HubState {
+  const by = resolveSource(actor)
+  const at = now.toISOString()
+  const wanted = input.id?.trim()
+  if (wanted && wanted.length > ID_LIMIT) throw new HubError(400, 'That id is too long.')
+  const home = wanted ? state.days.find((day) => day.items.some((item) => item.id === wanted)) : undefined
+  const date = input.date !== undefined ? input.date : (home?.date ?? todayKey(now))
+  if (!isIsoDate(date)) throw new HubError(400, 'A to-do needs a real date.')
+  const items = dayItems(state.days, date).slice()
+  const existing = wanted ? items.find((item) => item.id === wanted) : undefined
+  if (!existing) {
+    if (items.length >= TODO_LIMIT) throw new HubError(400, 'This day can’t hold more to-dos.')
+    const title = oneLine(input.title ?? '', LIMITS.step)
+    if (!title) throw new HubError(400, 'A to-do needs a name.')
+    const id = wanted && wanted.length > 0 ? wanted : createId()
+    if (ownsAnything(state, id)) throw new HubError(400, 'That id is already in use.')
+    const parentId = normalizeTodoParent(items, id, input.parentId ?? null)
+    const item: TodoItem = {
+      id,
+      title,
+      done: input.done === true,
+      parentId,
+      updatedAt: at,
+      updatedBy: by,
+    }
+    return writeDay(state, date, [...items, item], by, at, `Added “${title}”`, 'upsert-todo')
+  }
+  const title = input.title === undefined ? existing.title : oneLine(input.title, LIMITS.step)
+  if (!title) throw new HubError(400, 'A to-do needs a name.')
+  const parentId = input.parentId === undefined ? existing.parentId : normalizeTodoParent(items, existing.id, input.parentId)
+  const next: TodoItem = {
+    ...existing,
+    title,
+    done: input.done === undefined ? existing.done : input.done === true,
+    parentId,
+    updatedAt: at,
+    updatedBy: by,
+  }
+  if (sameTodo(existing, next)) return state
+  const summary = next.done !== existing.done ? (next.done ? `Checked “${title}”` : `Cleared “${title}”`) : `Updated “${title}”`
+  return writeDay(
+    state,
+    date,
+    items.map((item) => (item.id === existing.id ? next : item)),
+    by,
+    at,
+    summary,
+    'upsert-todo',
+  )
+}
+
+export function deleteTodo(state: HubState, id: string, actor: string, now = new Date()): HubState {
+  const by = resolveSource(actor)
+  const at = now.toISOString()
+  const day = state.days.find((entry) => entry.items.some((item) => item.id === id))
+  const item = day?.items.find((entry) => entry.id === id)
+  if (!day || !item) throw new HubError(404, 'That to-do is not on the list.')
+  const adopted = item.parentId
+  const items = day.items.flatMap((entry) => {
+    if (entry.id === id) return []
+    if (entry.parentId !== id) return [entry]
+    return [{ ...entry, parentId: adopted, updatedAt: at, updatedBy: by }]
+  })
+  return writeDay(
+    state,
+    day.date,
+    items,
+    by,
+    at,
+    `Removed “${item.title}”`,
+    'delete-todo',
+    putTombstone(state.tombstones, { id, kind: 'todo', goalId: null, at, by }),
+  )
+}
+
 export function replaceHub(current: HubState, incoming: HubState, now = new Date()): HubState {
   assertWithinLimits(incoming.goals)
   const next: HubState = {
@@ -557,6 +669,7 @@ export function replaceHub(current: HubState, incoming: HubState, now = new Date
     version: BACKUP_VERSION,
     revision: current.revision,
     now: pruneNow(incoming.now ?? emptyNow(), incoming.goals),
+    days: incoming.days ?? [],
     tombstones: incoming.tombstones.slice(-TOMBSTONE_LIMIT),
     activity: incoming.activity.slice(-ACTIVITY_LIMIT),
   }
@@ -568,7 +681,8 @@ export function mergeHub(local: HubState, remote: HubState, base: HubState | nul
   const tombstones = mergeTombstones(local.tombstones, remote.tombstones)
   const goals = mergeGoals(local.goals, remote.goals, base?.goals, tombstones)
   assertWithinLimits(goals)
-  const kept = liveTombstones(tombstones, goals).slice(-TOMBSTONE_LIMIT)
+  const days = mergeDays(local.days ?? [], remote.days ?? [], tombstones)
+  const kept = liveTombstones(tombstones, goals, days).slice(-TOMBSTONE_LIMIT)
   return {
     app: BACKUP_APP,
     version: BACKUP_VERSION,
@@ -576,6 +690,7 @@ export function mergeHub(local: HubState, remote: HubState, base: HubState | nul
     updatedAt: local.updatedAt > remote.updatedAt ? local.updatedAt : remote.updatedAt,
     goals,
     now: mergeNow(local.now ?? emptyNow(), remote.now ?? emptyNow(), goals),
+    days,
     tombstones: kept,
     activity: mergeActivity(local.activity, remote.activity),
   }
@@ -641,6 +756,7 @@ function commitChange(
     goals: Goal[]
     tombstones?: Tombstone[]
     now?: NowBoard
+    days?: TodoDay[]
   },
 ): HubState {
   const entry: Activity = {
@@ -660,6 +776,7 @@ function commitChange(
     updatedAt: change.at,
     goals: change.goals,
     now: nowChanged ? { ...pruned, updatedAt: change.at, updatedBy: change.actor } : state.now,
+    days: change.days ?? state.days,
     tombstones: (change.tombstones ?? state.tombstones).slice(-TOMBSTONE_LIMIT),
     activity: [...state.activity, entry].slice(-ACTIVITY_LIMIT),
   }
@@ -865,14 +982,18 @@ function mergeTombstones(local: readonly Tombstone[], remote: readonly Tombstone
   return [...map.values()].sort(byStamp).slice(-TOMBSTONE_LIMIT)
 }
 
-function liveTombstones(tombstones: readonly Tombstone[], goals: readonly Goal[]): Tombstone[] {
+function liveTombstones(tombstones: readonly Tombstone[], goals: readonly Goal[], days: readonly TodoDay[]): Tombstone[] {
   const goalAt = new Map(goals.map((goal) => [goal.id, goal.updatedAt]))
   const stepAt = new Map<string, string>()
+  const todoAt = new Map<string, string>()
   for (const goal of goals) {
     for (const step of goal.steps) stepAt.set(step.id, step.updatedAt)
   }
+  for (const day of days) {
+    for (const item of day.items) todoAt.set(item.id, item.updatedAt)
+  }
   return tombstones.filter((tomb) => {
-    const at = tomb.kind === 'goal' ? goalAt.get(tomb.id) : stepAt.get(tomb.id)
+    const at = tomb.kind === 'goal' ? goalAt.get(tomb.id) : tomb.kind === 'todo' ? todoAt.get(tomb.id) : stepAt.get(tomb.id)
     return at === undefined || at <= tomb.at
   })
 }
@@ -910,6 +1031,96 @@ function requireGoal(state: HubState, goalId: string): Goal {
 
 function ownsStep(state: HubState, id: string): boolean {
   return state.goals.some((goal) => goal.steps.some((step) => step.id === id))
+}
+
+function ownsAnything(state: HubState, id: string): boolean {
+  if (state.goals.some((goal) => goal.id === id || goal.steps.some((step) => step.id === id))) return true
+  return state.days.some((day) => day.items.some((item) => item.id === id))
+}
+
+function normalizeTodoParent(items: readonly TodoItem[], todoId: string, parentId: string | null): string | null {
+  if (parentId === null || parentId.trim() === '') return null
+  const id = parentId.trim()
+  if (id === todoId) throw new HubError(400, 'A to-do can’t contain itself.')
+  if (!items.some((item) => item.id === id)) throw new HubError(400, 'A sub-item needs an item on this day.')
+  const byId = new Map(items.map((item) => [item.id, item]))
+  const seen = new Set<string>([todoId])
+  let cursor: string | null = id
+  while (cursor) {
+    if (seen.has(cursor)) throw new HubError(400, 'Those to-dos would contain each other.')
+    seen.add(cursor)
+    cursor = byId.get(cursor)?.parentId ?? null
+  }
+  return id
+}
+
+function sameTodo(left: TodoItem, right: TodoItem): boolean {
+  return left.title === right.title && left.done === right.done && left.parentId === right.parentId
+}
+
+function writeDay(
+  state: HubState,
+  date: string,
+  items: readonly TodoItem[],
+  actor: string,
+  at: string,
+  summary: string,
+  action: ActivityAction,
+  tombstones?: Tombstone[],
+): HubState {
+  const settled = settleTodos(items).slice(0, TODO_LIMIT)
+  const days = state.days.filter((day) => day.date !== date)
+  if (settled.length > 0) days.push({ date, items: settled })
+  days.sort((left, right) => (left.date < right.date ? -1 : 1))
+  return commitChange(state, {
+    at,
+    actor,
+    action,
+    goalId: null,
+    stepId: null,
+    summary,
+    goals: state.goals,
+    days: days.slice(-TODO_DAY_LIMIT),
+    tombstones,
+  })
+}
+
+function settleImportedDays(days: readonly TodoDay[]): TodoDay[] {
+  const next = days
+    .filter((day) => isIsoDate(day.date))
+    .map((day) => ({ date: day.date, items: settleTodos(day.items).slice(0, TODO_LIMIT) }))
+    .filter((day) => day.items.length > 0)
+    .sort((left, right) => (left.date < right.date ? -1 : 1))
+  return next.slice(-TODO_DAY_LIMIT)
+}
+
+function mergeDays(local: readonly TodoDay[], remote: readonly TodoDay[], tombstones: readonly Tombstone[]): TodoDay[] {
+  const dates = new Set([...local, ...remote].map((day) => day.date))
+  const days: TodoDay[] = []
+  for (const date of [...dates].sort()) {
+    const left = local.find((day) => day.date === date)?.items ?? []
+    const right = remote.find((day) => day.date === date)?.items ?? []
+    const ids: string[] = []
+    for (const item of [...right, ...left]) {
+      if (!ids.includes(item.id)) ids.push(item.id)
+    }
+    const items: TodoItem[] = []
+    for (const id of ids) {
+      const tomb = tombstones.find((entry) => entry.kind === 'todo' && entry.id === id)
+      const nearerLeft = newerThan(left.find((item) => item.id === id), tomb)
+      const nearerRight = newerThan(right.find((item) => item.id === id), tomb)
+      if (!nearerLeft && !nearerRight) continue
+      if (!nearerLeft || !nearerRight) {
+        const only = nearerLeft ?? nearerRight
+        if (only) items.push(only)
+        continue
+      }
+      items.push(laterOf(nearerLeft, nearerRight) === 'local' ? nearerLeft : nearerRight)
+    }
+    const settled = settleTodos(items).slice(0, TODO_LIMIT)
+    if (settled.length > 0) days.push({ date, items: settled })
+  }
+  return days.slice(-TODO_DAY_LIMIT)
 }
 
 function normalizeParent(steps: readonly Step[], stepId: string, parentId: string | null): string | null {
@@ -1091,7 +1302,7 @@ function parseTombstones(value: unknown): Tombstone[] {
   return value.slice(-TOMBSTONE_LIMIT).map((item, index) => {
     const record = objectRecord(item, `Tombstone ${index + 1} could not be read.`)
     const kind = record.kind
-    if (kind !== 'goal' && kind !== 'step') throw new HubError(400, `Tombstone ${index + 1} has a bad kind.`)
+    if (kind !== 'goal' && kind !== 'step' && kind !== 'todo') throw new HubError(400, `Tombstone ${index + 1} has a bad kind.`)
     const id = typeof record.id === 'string' ? record.id.trim() : ''
     if (!id || id.length > ID_LIMIT) throw new HubError(400, `Tombstone ${index + 1} is missing an id.`)
     const at = readTimestamp(record.at, '')
@@ -1137,7 +1348,7 @@ function objectRecord(value: unknown, message: string): Record<string, unknown> 
 }
 
 function pack(state: HubState): unknown {
-  return { goals: state.goals, now: state.now, tombstones: state.tombstones, activity: state.activity }
+  return { goals: state.goals, now: state.now, days: state.days, tombstones: state.tombstones, activity: state.activity }
 }
 
 function stable(value: unknown): string {

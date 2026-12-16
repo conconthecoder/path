@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { markExported } from '../backup-reminder.ts'
-import { readBackup, type Goal, type NowBoard } from '../model.ts'
+import { readBackup, type PathDocument } from '../model.ts'
 import { downloadBackup } from '../storage.ts'
 import { useGoals } from '../goals.tsx'
 import { hrefFor } from '../routes.ts'
@@ -23,10 +23,10 @@ export function useBackup(): BackupActions {
 }
 
 export function Shell({ children }: { children: ReactNode }) {
-  const { goals, now, replaceGoals, saveMessage, fileLink, fileNotice, reconnectFile } = useGoals()
+  const { goals, now, days, replaceGoals, saveMessage, fileLink, fileNotice, reconnectFile } = useGoals()
   const { navigate } = useRoute()
   const fileRef = useRef<HTMLInputElement>(null)
-  const [pending, setPending] = useState<{ goals: Goal[]; now: NowBoard } | null>(null)
+  const [pending, setPending] = useState<PathDocument | null>(null)
   const [importError, setImportError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [exportRevision, setExportRevision] = useState(0)
@@ -38,7 +38,7 @@ export function Shell({ children }: { children: ReactNode }) {
   }, [notice])
 
   function exportNow() {
-    downloadBackup(goals, now)
+    downloadBackup(goals, now, days)
     try {
       markExported(localStorage, Date.now())
     } catch {
@@ -47,10 +47,10 @@ export function Shell({ children }: { children: ReactNode }) {
     setExportRevision((value) => value + 1)
   }
 
-  function finishImport(incoming: Goal[], board: NowBoard) {
-    replaceGoals(incoming, board)
+  function finishImport(incoming: PathDocument) {
+    replaceGoals(incoming.goals, incoming.now, incoming.days)
     setPending(null)
-    setNotice(`Imported ${goalCount(incoming.length)}.`)
+    setNotice(`Imported ${goalCount(incoming.goals.length)}.`)
     navigate(hrefFor({ name: 'goals' }))
   }
 
@@ -60,7 +60,7 @@ export function Shell({ children }: { children: ReactNode }) {
       .then((text) => {
         try {
           const incoming = readBackup(text)
-          if (goals.length === 0) finishImport(incoming.goals, incoming.now)
+          if (goals.length === 0) finishImport(incoming)
           else setPending(incoming)
         } catch (error) {
           setImportError(error instanceof Error ? error.message : 'That file could not be read.')
@@ -133,7 +133,7 @@ export function Shell({ children }: { children: ReactNode }) {
           if (!open) setPending(null)
         }}
         onConfirm={() => {
-          if (pending) finishImport(pending.goals, pending.now)
+          if (pending) finishImport(pending)
         }}
       />
       <ConfirmDialog

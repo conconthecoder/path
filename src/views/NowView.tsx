@@ -1,17 +1,11 @@
 import { useEffect, useId, useState, type KeyboardEvent } from 'react'
 import { useGoals } from '../goals.tsx'
-import { STEP_STATUSES, type Goal, type Step, type StepStatus } from '../model.ts'
+import { effectiveStatus, nextStatus, type Goal, type Step, type StepStatus } from '../model.ts'
 import { addToNow, listFocusable, nowHierarchy, placedIds, promoteToPrimary, removeFromNow, swapNow } from '../now.ts'
 import { GoalComposer } from '../components/GoalComposer.tsx'
 import { StepTree } from '../components/StepTree.tsx'
-import { TextButton } from '../components/bits.tsx'
-
-const STATUS_LABEL: Record<StepStatus, string> = {
-  'not-started': 'Not started',
-  'in-progress': 'In progress',
-  blocked: 'Blocked',
-  done: 'Done',
-}
+import { TodayList } from '../components/TodayList.tsx'
+import { StatusMark, TextButton } from '../components/bits.tsx'
 
 export function NowView() {
   const { goals, now, setNow, updateStep } = useGoals()
@@ -41,7 +35,8 @@ export function NowView() {
 
   return (
     <div data-testid="now-view">
-      <section aria-label="Primary">
+      <TodayList />
+      <section className="mt-14" aria-label="Primary">
         <h2 className="text-[13px] text-[#9a9a9a]">Primary</h2>
         {primary ? (
           <PlacedStep
@@ -103,7 +98,7 @@ export function NowView() {
         ) : null}
         {secondaryOpen ? <AddSlot ready={ready} onPlace={(id) => place(id, 'secondary')} /> : null}
       </section>
-      <GoalComposer label="Add goal" testId="add-goal" quiet />
+      <GoalComposer label="Add goal" testId="add-goal" quiet stay />
     </div>
   )
 }
@@ -167,7 +162,14 @@ function PlacedStep({
   return (
     <div className="mt-4 border-t border-white/10 pt-4" onKeyDown={editing ? onKeyDown : undefined}>
       <div className="flex items-start justify-between gap-3">
-        <StepTree node={tree} />
+        <div className="flex min-w-0 items-start">
+          <StatusMark
+            status={effectiveStatus(item.step, item.goal.steps)}
+            label={`Change status for ${item.step.title}`}
+            onCycle={() => onStatus(nextStatus(effectiveStatus(item.step, item.goal.steps)))}
+          />
+          <StepTree node={tree} />
+        </div>
         <button
           id={buttonId}
           type="button"
@@ -182,19 +184,6 @@ function PlacedStep({
       </div>
       {editing ? (
         <div id={panelId} className="mt-2 grid" role="group" aria-label={`Edit ${item.step.title}`}>
-          <div className="flex flex-wrap gap-x-5" role="group" aria-label="Status">
-            {STEP_STATUSES.map((status) => (
-              <TextButton
-                key={status}
-                type="button"
-                aria-pressed={item.step.status === status}
-                className={item.step.status === status ? 'text-white' : undefined}
-                onClick={() => onStatus(status)}
-              >
-                {STATUS_LABEL[status]}
-              </TextButton>
-            ))}
-          </div>
           <div className="flex flex-wrap gap-x-5">
             {onPromote ? (
               <TextButton type="button" onClick={onPromote}>

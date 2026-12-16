@@ -13,6 +13,7 @@ import {
   arrangeGoalSteps,
   deleteGoal as removeGoal,
   deleteStep as removeStep,
+  deleteTodo,
   emptyHub,
   importGoals,
   placeGoalSteps,
@@ -21,6 +22,7 @@ import {
   setNowBoard,
   upsertGoal,
   upsertStep,
+  upsertTodo,
   type Activity,
   type HubState,
 } from './hub.ts'
@@ -37,6 +39,7 @@ import {
   type Goal,
   type NowBoard,
   type StepStatus,
+  type TodoDay,
 } from './model.ts'
 import { Recovery } from './components/Recovery.tsx'
 import {
@@ -67,6 +70,7 @@ export type SyncStatus = 'local' | 'syncing' | 'synced' | 'offline' | 'error'
 type Local = {
   goals: Goal[]
   now: NowBoard
+  days: TodoDay[]
   revision: number
   tombstones: SyncMeta['tombstones']
   activity: Activity[]
@@ -76,6 +80,7 @@ type Local = {
 type Store = {
   goals: Goal[]
   now: NowBoard
+  days: TodoDay[]
   activity: Activity[]
   saveMessage: string | null
   syncStatus: SyncStatus
@@ -111,7 +116,10 @@ type Store = {
   arrangeSteps: (goalId: string) => void
   deleteStep: (goalId: string, stepId: string) => void
   moveStep: (goalId: string, from: number, to: number) => void
-  replaceGoals: (goals: Goal[], board?: NowBoard) => void
+  replaceGoals: (goals: Goal[], board?: NowBoard, days?: TodoDay[]) => void
+  addTodo: (title: string, parentId?: string | null) => void
+  toggleTodo: (id: string, done: boolean) => void
+  removeTodo: (id: string) => void
 }
 
 const GoalsContext = createContext<Store | null>(null)
@@ -126,10 +134,11 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
   const [initial] = useState(loadState)
   const [local, setLocal] = useState<Local>(() =>
     initial.kind === 'corrupt'
-      ? { goals: [], now: emptyNow(), revision: 0, tombstones: [], activity: [], base: null }
+      ? { goals: [], now: emptyNow(), days: [], revision: 0, tombstones: [], activity: [], base: null }
       : {
           goals: initial.goals,
           now: initial.now,
+          days: initial.days,
           revision: initial.meta.revision,
           tombstones: initial.meta.tombstones,
           activity: initial.meta.activity,
@@ -174,7 +183,7 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
     } catch {
       // If storage is blocked, continue in memory.
     }
-    const cleared: Local = { goals: [], now: emptyNow(), revision: 0, tombstones: [], activity: [], base: null }
+    const cleared: Local = { goals: [], now: emptyNow(), days: [], revision: 0, tombstones: [], activity: [], base: null }
     origin.current = 'load'
     localRef.current = cleared
     setCorrupt(null)
@@ -197,6 +206,7 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
     const stored: Local = {
       goals: next.goals,
       now: next.now,
+      days: next.days,
       revision: current.revision,
       tombstones: next.tombstones,
       activity: next.activity,
@@ -217,6 +227,7 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
     const stored: Local = {
       goals: state.goals,
       now: state.now,
+      days: state.days,
       revision: state.revision,
       tombstones: state.tombstones,
       activity: state.activity,
@@ -357,6 +368,7 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
         decision.state.now.updatedAt > current.now.updatedAt ? decision.state.now : current.now,
         decision.state.goals,
       ),
+      days: decision.state.days,
       revision: current.revision,
       tombstones: decision.state.tombstones,
       activity: decision.state.activity,
@@ -416,12 +428,17 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
       skipSave.current = false
       return
     }
-    const result = persistCache(local.goals, local.now, {
-      revision: local.revision,
-      tombstones: local.tombstones,
-      activity: local.activity,
-      base: local.base,
-    })
+    const result = persistCache(
+      local.goals,
+      local.now,
+      {
+        revision: local.revision,
+        tombstones: local.tombstones,
+        activity: local.activity,
+        base: local.base,
+      },
+      local.days,
+    )
     setSaveMessage(result.ok ? null : result.message)
     if (origin.current === 'user') {
       origin.current = 'load'
@@ -765,8 +782,29 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
   )
 
   const replaceGoals = useCallback(
-    (next: Goal[], board?: NowBoard) => {
-      commit((state) => importGoals(state, next, 'app', new Date(), board), false)
+    (next: Goal[], board?: NowBoard, days?: TodoDay[]) => {
+      commit((state) => importGoals(state, next, 'app', new Date(), board, days), false)
+    },
+    [commit],
+  )
+
+  const addTodo = useCallback(
+    (title: string, parentId?: string | null) => {
+      commit((state) => upsertTodo(state, { title, parentId: parentId ?? null }, 'app'), true)
+    },
+    [commit],
+  )
+
+  const toggleTodo = useCallback(
+    (id: string, done: boolean) => {
+      commit((state) => upsertTodo(state, { id, done }, 'app'), false)
+    },
+    [commit],
+  )
+
+  const removeTodo = useCallback(
+    (id: string) => {
+      commit((state) => deleteTodo(state, id, 'app'), false)
     },
     [commit],
   )
@@ -775,6 +813,7 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
     () => ({
       goals: local.goals,
       now: local.now,
+      days: local.days,
       activity: local.activity,
       saveMessage,
       syncStatus: !desktopReady ? 'syncing' : settings.token ? syncStatus : 'local',
@@ -804,10 +843,14 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
       deleteStep,
       moveStep,
       replaceGoals,
+      addTodo,
+      toggleTodo,
+      removeTodo,
     }),
     [
       local.goals,
       local.now,
+      local.days,
       local.activity,
       saveMessage,
       desktopReady,
@@ -838,6 +881,9 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
       deleteStep,
       moveStep,
       replaceGoals,
+      addTodo,
+      toggleTodo,
+      removeTodo,
     ],
   )
 
@@ -853,6 +899,7 @@ function toHub(local: Local): HubState {
     updatedAt: local.activity.at(-1)?.at ?? new Date(0).toISOString(),
     goals: local.goals,
     now: local.now,
+    days: local.days,
     tombstones: local.tombstones,
     activity: local.activity,
   }
@@ -876,6 +923,7 @@ function snapshotFrom(local: Local): HubState {
     updatedAt: stamp.updatedAt,
     goals: local.goals,
     now: local.now,
+    days: local.days,
     tombstones: local.tombstones,
     activity: local.activity,
   }

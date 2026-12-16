@@ -29,6 +29,25 @@ export type NowBoard = {
   updatedBy: string
 }
 
+/** A quick item on a day’s list. It is not a step on a goal. */
+export type TodoItem = {
+  id: string
+  title: string
+  done: boolean
+  parentId: string | null
+  updatedAt: string
+  updatedBy: string
+}
+
+/** One calendar day’s to-do list. The date is a local `YYYY-MM-DD`. */
+export type TodoDay = {
+  date: string
+  items: TodoItem[]
+}
+
+export const TODO_LIMIT = 80
+export const TODO_DAY_LIMIT = 90
+
 export const STEP_STATUSES = ['not-started', 'in-progress', 'blocked', 'done'] as const
 export type StepStatus = (typeof STEP_STATUSES)[number]
 
@@ -76,6 +95,7 @@ export type Goal = {
 export type PathDocument = {
   goals: Goal[]
   now: NowBoard
+  days: TodoDay[]
 }
 
 export type Backup = {
@@ -84,6 +104,7 @@ export type Backup = {
   exportedAt?: string
   goals: Goal[]
   now: NowBoard
+  days: TodoDay[]
 }
 
 export function oneLine(value: string, max: number): string {
@@ -212,6 +233,50 @@ export function pruneNow(board: NowBoard, goals: readonly Goal[]): NowBoard {
     return board
   }
   return { ...board, primary, secondary }
+}
+
+export function nextStatus(status: StepStatus): StepStatus {
+  const index = STEP_STATUSES.indexOf(status)
+  return STEP_STATUSES[(index + 1) % STEP_STATUSES.length] ?? 'not-started'
+}
+
+/** Local calendar day, so “today” follows the device rather than UTC. */
+export function todayKey(now = new Date()): string {
+  const year = now.getFullYear()
+  const month = String(now.getMonth() + 1).padStart(2, '0')
+  const day = String(now.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
+export function dayItems(days: readonly TodoDay[], date: string): TodoItem[] {
+  return days.find((day) => day.date === date)?.items ?? []
+}
+
+export function todoChildren(items: readonly TodoItem[], parentId: string): TodoItem[] {
+  return items.filter((item) => item.parentId === parentId)
+}
+
+/** Drop a missing parent and a parent cycle. Order is kept. */
+export function settleTodos(items: readonly TodoItem[]): TodoItem[] {
+  const ids = new Set(items.map((item) => item.id))
+  const next = items.map((item) => ({
+    ...item,
+    parentId: item.parentId && item.parentId !== item.id && ids.has(item.parentId) ? item.parentId : null,
+  }))
+  const byId = new Map(next.map((item) => [item.id, item]))
+  for (const item of next) {
+    const seen = new Set<string>([item.id])
+    let cursor = item.parentId
+    while (cursor) {
+      if (seen.has(cursor)) {
+        item.parentId = null
+        break
+      }
+      seen.add(cursor)
+      cursor = byId.get(cursor)?.parentId ?? null
+    }
+  }
+  return next
 }
 
 export function goalCategories(goals: readonly Goal[]): string[] {
@@ -602,13 +667,19 @@ export function formatTarget(
   return { date, relative }
 }
 
-export function toBackup(goals: Goal[], at = new Date(), board: NowBoard = emptyNow()): Backup {
+export function toBackup(
+  goals: Goal[],
+  at = new Date(),
+  board: NowBoard = emptyNow(),
+  days: readonly TodoDay[] = [],
+): Backup {
   return {
     app: BACKUP_APP,
     version: BACKUP_VERSION,
     exportedAt: at.toISOString(),
     goals,
     now: pruneNow(board, goals),
+    days: parseDays(days),
   }
 }
 
@@ -651,7 +722,15 @@ export function parseDocument(data: unknown): PathDocument {
       ids.add(step.id)
     }
   }
-  return { goals, now: pruneNow(parseNow(record.now), goals) }
+  const days = parseDays(record.days)
+  const taken = ids
+  for (const day of days) {
+    for (const item of day.items) {
+      if (taken.has(item.id)) throw new Error('Two items share the same id.')
+      taken.add(item.id)
+    }
+  }
+  return { goals, now: pruneNow(parseNow(record.now), goals), days }
 }
 
 function parseGoal(value: unknown, index: number): Goal {
@@ -700,6 +779,45 @@ function parsePriority(value: unknown): Priority {
 function parseNature(value: unknown): Nature | null {
   if (value === 'practical' || value === 'abstract') return value
   return null
+}
+
+function parseDays(value: unknown): TodoDay[] {
+  if (value === undefined || value === null) return []
+  if (!Array.isArray(value)) return []
+  const days: TodoDay[] = []
+  for (const entry of value) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
+    const record = entry as Record<string, unknown>
+    if (typeof record.date !== 'string' || !isIsoDate(record.date)) continue
+    if (days.some((day) => day.date === record.date)) continue
+    const raw = Array.isArray(record.items) ? record.items : []
+    const items: TodoItem[] = []
+    for (const item of raw) {
+      if (items.length >= TODO_LIMIT) break
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+      const row = item as Record<string, unknown>
+      if (typeof row.id !== 'string' || !row.id.trim()) continue
+      if (typeof row.title !== 'string') continue
+      const title = oneLine(row.title, LIMITS.step)
+      if (!title) continue
+      const id = row.id.trim()
+      if (items.some((existing) => existing.id === id)) continue
+      const source = parseSourceField(row.updatedBy)
+      items.push({
+        id,
+        title,
+        done: row.done === true,
+        parentId: typeof row.parentId === 'string' && row.parentId.trim() ? row.parentId.trim() : null,
+        updatedAt: parseTimestamp(row.updatedAt, new Date(0).toISOString()),
+        updatedBy: source,
+      })
+    }
+    const settled = settleTodos(items)
+    if (settled.length === 0) continue
+    days.push({ date: record.date, items: settled })
+  }
+  days.sort((left, right) => (left.date < right.date ? -1 : 1))
+  return days.slice(-TODO_DAY_LIMIT)
 }
 
 function parseNow(value: unknown): NowBoard {

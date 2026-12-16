@@ -22,7 +22,9 @@ import {
   childrenOf,
   effectiveStatus,
   LIMITS,
+  nextStatus,
   nextStep,
+  NOW_SECONDARY_LIMIT,
   parentWouldCycle,
   stepDepth,
   stepsUnlockedBy,
@@ -34,7 +36,8 @@ import {
 } from '../model.ts'
 import { useGoals } from '../goals.tsx'
 import { sourceTag } from '../sources.ts'
-import { Check, GripIcon, MoreIcon, SourceTag, TextButton } from './bits.tsx'
+import { addToNow, removeFromNow } from '../now.ts'
+import { Check, GripIcon, MoreIcon, SourceTag, StatusMark, TextButton } from './bits.tsx'
 import { LineField } from './LineField.tsx'
 import { Button } from '@/components/ui/button'
 import {
@@ -76,16 +79,21 @@ export function StepOutline({ goal, showDeps }: { goal: Goal; showDeps: boolean 
 }
 
 function OutlineNode({ goal, step, showDeps }: { goal: Goal; step: Step; showDeps: boolean }) {
+  const { updateStep } = useGoals()
   const status = effectiveStatus(step, goal.steps)
   const children = childrenOf(goal.steps, step.id)
   return (
     <li className="py-1.5">
-      <p className="text-[16px] leading-snug">
-        <span className="mr-3 text-[13px] text-[#6f6f6f]">
-          {status === 'in-progress' ? 'In progress' : status === 'not-started' ? 'Not started' : status === 'blocked' ? 'Blocked' : 'Done'}
-        </span>
-        <span className={status === 'done' ? 'text-[#8f8f8f] line-through decoration-white/30' : 'text-white'}>{step.title}</span>
-      </p>
+      <div className="flex items-center">
+        <StatusMark
+          status={status}
+          label={`Change status for ${step.title}`}
+          onCycle={() => updateStep(goal.id, step.id, { status: nextStatus(status) })}
+        />
+        <p className={status === 'done' ? 'text-[16px] leading-snug text-[#8f8f8f] line-through decoration-white/30' : 'text-[16px] leading-snug text-white'}>
+          {step.title}
+        </p>
+      </div>
       {showDeps ? <DependencyNotes step={step} steps={goal.steps} /> : null}
       {children.length > 0 ? (
         <ol className="pl-[1.15rem]">
@@ -245,13 +253,15 @@ function StepRow({
   onMove: (from: number, to: number, focusGrip: boolean) => void
   onAddChild: () => void
 }) {
-  const { updateStep, deleteStep, linkSteps, unlinkSteps, nestStep } = useGoals()
+  const { updateStep, deleteStep, linkSteps, unlinkSteps, nestStep, now, setNow } = useGoals()
   const shown = effectiveStatus(step, goal.steps)
   const waiting = unfinishedDependencies(step, goal.steps)
   const others = goal.steps.filter((item) => item.id !== step.id)
   const siblings = goal.steps.filter((item) => (item.parentId ?? null) === (step.parentId ?? null))
   const siblingIndex = siblings.findIndex((item) => item.id === step.id)
   const depth = stepDepth(goal.steps, step)
+  const pinned = now.primary === step.id || now.secondary.includes(step.id)
+  const full = !pinned && now.primary !== null && now.secondary.length >= NOW_SECONDARY_LIMIT
   const [confirming, setConfirming] = useState(false)
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: step.id,
@@ -299,7 +309,7 @@ function StepRow({
         checked={shown === 'done'}
         tone={shown === 'done' ? 'done' : shown === 'in-progress' ? 'active' : shown === 'blocked' ? 'blocked' : 'idle'}
         label={shown === 'done' ? `Mark not done: ${step.title}` : `Mark done: ${step.title}`}
-        onToggle={() => updateStep(goal.id, step.id, { status: shown === 'done' ? 'not-started' : 'done' })}
+        onToggle={() => updateStep(goal.id, step.id, { status: nextStatus(shown) })}
       />
       <div className="min-w-0">
         {confirming ? (
@@ -434,26 +444,41 @@ function StepRow({
               </DropdownMenuRadioGroup>
             </DropdownMenuSubContent>
           </DropdownMenuSub>
+          <DropdownMenuItem
+            className="min-h-11 rounded-none px-3 text-[15px]"
+            disabled={step.status === 'done' || (!pinned && now.primary !== null && now.secondary.length >= NOW_SECONDARY_LIMIT)}
+            onSelect={() => {
+              if (pinned) {
+                setNow(removeFromNow(now, step.id))
+                return
+              }
+              const slot = now.primary ? 'secondary' : 'primary'
+              setNow(addToNow(now, step.id, slot))
+            }}
+          >
+            {pinned ? 'Unpin from Now' : full ? 'Now is full' : 'Pin to Now'}
+          </DropdownMenuItem>
           <DropdownMenuSub>
             <DropdownMenuSubTrigger
               disabled={others.length === 0}
               className="min-h-11 rounded-none px-3 text-[15px] focus:bg-white/10 focus:text-white data-[state=open]:bg-white/10"
             >
-              Depends on
+              Blocks
             </DropdownMenuSubTrigger>
             <DropdownMenuSubContent className="max-h-72 min-w-48 rounded-none bg-black p-1 shadow-none ring-white/20">
               {others.map((other) => {
-                const linked = step.dependsOn.includes(other.id)
+                const linked = other.dependsOn.includes(step.id)
+                const allowed = linked || canLink(goal.steps, other.id, step.id)
                 return (
                   <DropdownMenuCheckboxItem
                     key={other.id}
                     checked={linked}
-                    disabled={!linked && !canLink(goal.steps, step.id, other.id)}
+                    disabled={!allowed}
                     className="min-h-11 rounded-none pr-3 pl-8 text-[15px] focus:bg-white/10 focus:text-white"
                     onSelect={(event) => event.preventDefault()}
                     onCheckedChange={(next) => {
-                      if (next) linkSteps(goal.id, step.id, other.id)
-                      else unlinkSteps(goal.id, step.id, other.id)
+                      if (!next) unlinkSteps(goal.id, other.id, step.id)
+                      else if (canLink(goal.steps, other.id, step.id)) linkSteps(goal.id, other.id, step.id)
                     }}
                   >
                     {other.title}
