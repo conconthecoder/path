@@ -105,6 +105,8 @@ Step:
   "id": "step-id",
   "title": "Call the clinic",
   "status": "not-started",
+  "parentId": null,
+  "blocksChildren": false,
   "dependsOn": [],
   "x": null,
   "y": null,
@@ -198,7 +200,7 @@ curl -sS -X POST "$PATH_API_URL/api/steps" \
   -d '{"goalId":"GOAL_ID","title":"Call the clinic","source":"agent:t3"}'
 ```
 
-Optional fields: `id`, `status`, `dependsOn` (array of step ids on that goal), `hours`, `x`, `y`. A dependency that loops, or points at a missing step, is `400`.
+Optional fields: `id`, `status`, `parentId` (another step on the same goal, or `null`), `blocksChildren` (when true, that step’s unfinished dependencies also block its sub-steps; omitted means false), `dependsOn` (array of step ids on that goal, including sub-steps), `hours`, `x`, `y`. A dependency that loops, points at a missing step, or points inside the same branch, is `400`. A missing `parentId` on older data means a top-level step.
 
 ### Set a step status
 

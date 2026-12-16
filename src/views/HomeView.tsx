@@ -40,7 +40,7 @@ export function GoalsView() {
     return true
   })
   const featured = pickFeaturedGoal(shown)
-  const sections = groupBySource(featured ? shown.filter((goal) => goal.id !== featured.id) : shown)
+  const sections = withUncategorized(groupBySource(featured ? shown.filter((goal) => goal.id !== featured.id) : shown))
   const activeLabels = [
     category === null ? null : category || 'Uncategorized',
     priority === null ? null : PRIORITY_FILTERS.find((item) => item.id === priority)?.label,
@@ -173,6 +173,20 @@ export function GoalsView() {
       </p>
     </div>
   )
+}
+
+function withUncategorized<T extends { category: string }>(
+  sections: { section: { id: string; label: string }; items: T[] }[],
+) {
+  const loose: T[] = []
+  const grouped: { section: { id: string; label: string }; items: T[] }[] = []
+  for (const section of sections) {
+    const categorized = section.items.filter((goal) => goal.category.trim() !== '')
+    loose.push(...section.items.filter((goal) => goal.category.trim() === ''))
+    if (categorized.length > 0) grouped.push({ section: section.section, items: categorized })
+  }
+  if (loose.length > 0) grouped.push({ section: { id: 'uncategorized', label: 'Uncategorized' }, items: loose })
+  return grouped
 }
 
 function FilterChip({

@@ -5,6 +5,8 @@ import { addToNow, isFocusable, listFocusable, nowHierarchy, promoteToPrimary, r
 function step(partial: Partial<Step> & Pick<Step, 'id' | 'title'>): Step {
   return {
     status: 'not-started',
+    parentId: null,
+    blocksChildren: false,
     dependsOn: [],
     x: null,
     y: null,
@@ -167,6 +169,32 @@ describe('Now hierarchy', () => {
           title: 'Outline',
           current: false,
           children: [{ title: 'Draft', current: true, children: [] }],
+        },
+      ],
+    })
+  })
+
+  it('indents sub-steps under the step they belong to', () => {
+    const steps = [
+      step({ id: 's', title: 'Draft' }),
+      step({ id: 'a', title: 'Opening', parentId: 's' }),
+      step({ id: 'b', title: 'Ending', parentId: 'a' }),
+    ]
+    const tree = nowHierarchy(goal({ id: 'g', title: 'Thesis', steps }), steps[0]!)
+    expect(titles(tree)).toEqual({
+      title: 'Thesis',
+      current: false,
+      children: [
+        {
+          title: 'Draft',
+          current: true,
+          children: [
+            {
+              title: 'Opening',
+              current: false,
+              children: [{ title: 'Ending', current: false, children: [] }],
+            },
+          ],
         },
       ],
     })

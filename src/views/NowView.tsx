@@ -2,6 +2,7 @@ import { useEffect, useId, useState, type KeyboardEvent } from 'react'
 import { useGoals } from '../goals.tsx'
 import { STEP_STATUSES, type Goal, type Step, type StepStatus } from '../model.ts'
 import { addToNow, listFocusable, nowHierarchy, placedIds, promoteToPrimary, removeFromNow, swapNow } from '../now.ts'
+import { GoalComposer } from '../components/GoalComposer.tsx'
 import { StepTree } from '../components/StepTree.tsx'
 import { TextButton } from '../components/bits.tsx'
 
@@ -102,6 +103,7 @@ export function NowView() {
         ) : null}
         {secondaryOpen ? <AddSlot ready={ready} onPlace={(id) => place(id, 'secondary')} /> : null}
       </section>
+      <GoalComposer label="Add goal" testId="add-goal" quiet />
     </div>
   )
 }

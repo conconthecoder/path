@@ -5,6 +5,8 @@ import type { Goal, Step } from './model.ts'
 function step(partial: Partial<Step> & Pick<Step, 'id' | 'title'>): Step {
   return {
     status: 'not-started',
+    parentId: null,
+    blocksChildren: false,
     dependsOn: [],
     x: null,
     y: null,

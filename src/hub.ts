@@ -11,13 +11,16 @@ import {
   createId,
   dependencyWouldCycle,
   emptyNow,
+  isAncestor,
   isIsoDate,
   moveItem,
   oneLine,
+  parentWouldCycle,
   parseDocument,
   pruneNow,
   resolveSource,
   sameNowSlots,
+  settleSteps,
   NATURES,
   PRIORITIES,
   settledPositions,
@@ -105,6 +108,8 @@ export type StepInput = {
   id?: string
   title?: string
   status?: StepStatus
+  parentId?: string | null
+  blocksChildren?: boolean
   dependsOn?: string[]
   hours?: number | null
   x?: number | null
@@ -314,11 +319,14 @@ export function upsertStep(
     if (!title) throw new HubError(400, 'A step needs a name.')
     const status = input.status ?? 'not-started'
     assertStatus(status)
+    const parentId = input.parentId === undefined ? null : normalizeParent(goal.steps, id, input.parentId)
     const step: Step = {
       id,
       title,
       status,
-      dependsOn: normalizeDepends(goal.steps, id, input.dependsOn ?? []),
+      parentId,
+      blocksChildren: input.blocksChildren === true,
+      dependsOn: normalizeDepends(goal.steps, id, input.dependsOn ?? [], parentId),
       x: readCoord(input.x, 'x') ?? null,
       y: readCoord(input.y, 'y') ?? null,
       hours: readHours(input.hours),
@@ -342,12 +350,19 @@ export function upsertStep(
   if (!title) throw new HubError(400, 'A step needs a name.')
   const status = input.status === undefined ? existing.status : input.status
   assertStatus(status)
+  const parentId = input.parentId === undefined ? existing.parentId : normalizeParent(goal.steps, id, input.parentId)
   const next: Step = {
     ...existing,
     title,
     status,
+    parentId,
+    blocksChildren: input.blocksChildren === undefined ? existing.blocksChildren : input.blocksChildren === true,
     dependsOn:
-      input.dependsOn === undefined ? existing.dependsOn : normalizeDepends(goal.steps, id, input.dependsOn),
+      input.dependsOn !== undefined
+        ? normalizeDepends(goal.steps, id, input.dependsOn, parentId)
+        : input.parentId !== undefined
+          ? normalizeDepends(goal.steps, id, existing.dependsOn, parentId)
+          : existing.dependsOn,
     x: input.x === undefined ? existing.x : readCoord(input.x, 'x'),
     y: input.y === undefined ? existing.y : readCoord(input.y, 'y'),
     hours: input.hours === undefined ? existing.hours : readHours(input.hours),
@@ -401,13 +416,15 @@ export function deleteStep(
   if (!step) throw new HubError(404, 'That step is not on this goal.')
   const by = resolveSource(actor)
   const at = now.toISOString()
+  const adopted = step.parentId
   const steps = goal.steps
     .filter((item) => item.id !== stepId)
-    .map((item) =>
-      item.dependsOn.includes(stepId)
-        ? { ...item, dependsOn: item.dependsOn.filter((id) => id !== stepId) }
-        : item,
-    )
+    .map((item) => {
+      const dependsOn = item.dependsOn.filter((id) => id !== stepId)
+      const parentId = item.parentId === stepId ? adopted : item.parentId
+      if (dependsOn.length === item.dependsOn.length && parentId === item.parentId) return item
+      return { ...item, dependsOn, parentId }
+    })
   return commitChange(state, {
     at,
     actor: by,
@@ -746,6 +763,8 @@ function mergeSteps(
       id,
       title: mergeField(left.title, right.title, prior?.title, winner),
       status: mergeField(left.status, right.status, prior?.status, winner),
+      parentId: mergeField(left.parentId, right.parentId, prior?.parentId, winner),
+      blocksChildren: mergeField(left.blocksChildren, right.blocksChildren, prior?.blocksChildren, winner),
       dependsOn: mergeField(left.dependsOn, right.dependsOn, prior?.dependsOn, winner),
       x: mergeField(left.x, right.x, prior?.x, winner),
       y: mergeField(left.y, right.y, prior?.y, winner),
@@ -758,11 +777,18 @@ function mergeSteps(
   const winner = orderWinner(local, remote, base)
   const order = mergeOrder(local, remote, base, merged, winner)
   const surviving = new Set(order)
-  return order.map((id) => {
+  const settled = order.flatMap((id) => {
     const step = merged.get(id)
-    if (!step) return null
-    return { ...step, dependsOn: step.dependsOn.filter((dep) => dep !== step.id && surviving.has(dep)) }
-  }).filter((step): step is Step => step !== null)
+    if (!step) return []
+    return [
+      {
+        ...step,
+        parentId: step.parentId && step.parentId !== step.id && surviving.has(step.parentId) ? step.parentId : null,
+        dependsOn: step.dependsOn.filter((dep) => dep !== step.id && surviving.has(dep)),
+      },
+    ]
+  })
+  return settleSteps(settled)
 }
 
 function orderWinner(local: readonly Step[], remote: readonly Step[], base: readonly Step[] | undefined): 'local' | 'remote' {
@@ -886,12 +912,53 @@ function ownsStep(state: HubState, id: string): boolean {
   return state.goals.some((goal) => goal.steps.some((step) => step.id === id))
 }
 
-function normalizeDepends(steps: readonly Step[], stepId: string, dependsOn: readonly string[]): string[] {
+function normalizeParent(steps: readonly Step[], stepId: string, parentId: string | null): string | null {
+  if (parentId === null || parentId.trim() === '') return null
+  const id = parentId.trim()
+  if (id === stepId) throw new HubError(400, 'A step can’t contain itself.')
+  if (!steps.some((step) => step.id === id)) throw new HubError(400, 'A sub-step needs a step on this goal.')
+  if (parentWouldCycle(steps, stepId, id)) throw new HubError(400, 'Those steps would contain each other.')
+  const branch = new Set<string>([stepId])
+  const walk = (current: string) => {
+    for (const child of steps) {
+      if (child.parentId !== current || branch.has(child.id)) continue
+      branch.add(child.id)
+      walk(child.id)
+    }
+  }
+  walk(stepId)
+  let cursor: string | null = id
+  const seen = new Set<string>()
+  while (cursor && !seen.has(cursor)) {
+    seen.add(cursor)
+    const ancestor = steps.find((step) => step.id === cursor)
+    if (ancestor?.dependsOn.some((dep) => branch.has(dep))) {
+      throw new HubError(400, 'A step can’t wait on a step inside its own tree.')
+    }
+    cursor = ancestor?.parentId ?? null
+  }
+  return id
+}
+
+function normalizeDepends(
+  steps: readonly Step[],
+  stepId: string,
+  dependsOn: readonly string[],
+  parentId: string | null = null,
+): string[] {
   const unique = [...new Set(dependsOn.map((id) => id.trim()).filter((id) => id !== ''))]
   if (unique.includes(stepId)) throw new HubError(400, 'A step can’t depend on itself.')
   const known = new Set(steps.map((step) => step.id))
   for (const id of unique) {
     if (!known.has(id)) throw new HubError(400, 'A step can’t wait on a step that isn’t on this goal.')
+    if (
+      id === parentId ||
+      (parentId !== null && isAncestor(steps, id, parentId)) ||
+      isAncestor(steps, stepId, id) ||
+      isAncestor(steps, id, stepId)
+    ) {
+      throw new HubError(400, 'A step can’t wait on a step inside its own tree.')
+    }
   }
   const cleared = steps.map((step) => (step.id === stepId ? { ...step, dependsOn: [] } : step))
   for (const id of unique) {
@@ -934,6 +1001,8 @@ function sameStepContent(left: Step, right: Step): boolean {
     left.y === right.y &&
     left.hours === right.hours &&
     left.source === right.source &&
+    left.parentId === right.parentId &&
+    left.blocksChildren === right.blocksChildren &&
     JSON.stringify(left.dependsOn) === JSON.stringify(right.dependsOn)
   )
 }

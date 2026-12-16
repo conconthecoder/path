@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { emptyHub, upsertGoal, type BlobStore, type HubState } from '../hub.ts'
+import { emptyHub, upsertGoal, upsertStep, type BlobStore, type HubState } from '../hub.ts'
 import { PreconditionError } from '../hub.ts'
 import { handleApi, type ApiRequest } from './handle.ts'
 import { createRateLimiter } from './rate-limit.ts'
@@ -121,6 +121,22 @@ describe('handleApi', () => {
     expect((activity.body as { activity: { action: string }[] }).activity).toEqual([
       expect.objectContaining({ action: 'set-status', actor: 'agent:grokbot' }),
     ])
+  })
+
+  it('accepts a sub-step and blocksChildren', async () => {
+    let state = upsertGoal(emptyHub(), { id: 'g', title: 'Thesis' }, 'app', new Date('2026-12-01T00:00:00.000Z'))
+    state = upsertStep(state, { goalId: 'g', id: 'p', title: 'Draft' }, 'app', new Date('2026-12-01T00:00:00.000Z'))
+    const store = memoryStore(state)
+    const created = await handleApi(
+      request({
+        method: 'POST',
+        path: '/api/steps',
+        body: { goalId: 'g', id: 'c', title: 'Opening', parentId: 'p', blocksChildren: true, dependsOn: [] },
+      }),
+      { store, token: 'secret' },
+    )
+    expect(created.status).toBe(200)
+    expect(created.body).toMatchObject({ step: { parentId: 'p', blocksChildren: true } })
   })
 
   it('rejects an empty goal, a missing step, and a bad status', async () => {

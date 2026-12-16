@@ -1,4 +1,4 @@
-import { effectiveStatus, NOW_SECONDARY_LIMIT, type Goal, type NowBoard, type Step } from './model.ts'
+import { childrenOf, effectiveStatus, NOW_SECONDARY_LIMIT, type Goal, type NowBoard, type Step } from './model.ts'
 
 export type NowTreeNode = {
   id: string
@@ -48,11 +48,34 @@ function precede(steps: readonly Step[], id: string, seen: Set<string>): NowTree
   return [...deps.flatMap((dep) => precede(steps, dep, seen)), self]
 }
 
+function collectIds(nodes: readonly NowTreeNode[], seen: Set<string>) {
+  for (const node of nodes) {
+    seen.add(node.id)
+    collectIds(node.children, seen)
+  }
+}
+
+function attachSubsteps(node: NowTreeNode, steps: readonly Step[], seen: Set<string>) {
+  if (node.kind === 'step') {
+    const extras: NowTreeNode[] = []
+    for (const child of childrenOf(steps, node.id)) {
+      if (seen.has(child.id)) continue
+      seen.add(child.id)
+      extras.push({ id: child.id, title: child.title, kind: 'step', current: false, children: [] })
+    }
+    node.children.push(...extras)
+  }
+  for (const child of [...node.children]) attachSubsteps(child, steps, seen)
+}
+
 export function nowHierarchy(goal: Goal, step: Step): NowTreeNode {
   const children = precede(goal.steps, step.id, new Set())
   const current = findNode(children, step.id)
   if (current) current.current = true
   else children.push({ id: step.id, title: step.title, kind: 'step', current: true, children: [] })
+  const seen = new Set<string>()
+  collectIds(children, seen)
+  for (const node of children) attachSubsteps(node, goal.steps, seen)
   return { id: goal.id, title: goal.title, kind: 'goal', current: false, children }
 }
 

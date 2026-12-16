@@ -91,15 +91,20 @@ type Store = {
   linkExistingFile: () => Promise<void>
   reconnectFile: () => Promise<void>
   forgetFile: () => Promise<void>
-  addGoal: (input: { title: string; why: string; targetDate: string | null }) => Goal
+  addGoal: (input: { title: string; why: string; targetDate: string | null; category?: string }) => Goal
   updateGoal: (
     id: string,
     patch: Partial<Pick<Goal, 'title' | 'why' | 'targetDate' | 'archived' | 'category' | 'priority' | 'nature'>>,
   ) => void
   setNow: (board: NowBoard) => void
   deleteGoal: (id: string) => void
-  addStep: (goalId: string, title: string) => void
-  updateStep: (goalId: string, stepId: string, patch: Partial<{ title: string; status: StepStatus; hours: number | null }>) => void
+  addStep: (goalId: string, title: string, parentId?: string | null) => void
+  updateStep: (
+    goalId: string,
+    stepId: string,
+    patch: Partial<{ title: string; status: StepStatus; hours: number | null; blocksChildren: boolean }>,
+  ) => void
+  nestStep: (goalId: string, stepId: string, parentId: string | null) => void
   linkSteps: (goalId: string, dependentId: string, prerequisiteId: string) => void
   unlinkSteps: (goalId: string, dependentId: string, prerequisiteId: string) => void
   placeSteps: (goalId: string, updates: ReadonlyMap<string, { x: number; y: number }>) => void
@@ -594,7 +599,7 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const addGoal = useCallback(
-    (input: { title: string; why: string; targetDate: string | null }) => {
+    (input: { title: string; why: string; targetDate: string | null; category?: string }) => {
       assertGoalCapacity(localRef.current.goals.length)
       const draft = { id: crypto.randomUUID(), ...input, source: 'app' }
       commit((state) => upsertGoal(state, draft, 'app'), true)
@@ -627,16 +632,24 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
   )
 
   const addStep = useCallback(
-    (goalId: string, title: string) => {
+    (goalId: string, title: string, parentId?: string | null) => {
       const goal = localRef.current.goals.find((item) => item.id === goalId)
       if (!goal) return
       assertStepCapacity(goal.steps.length)
-      const step = placeNewStep(goal.steps, createStep(title, 'app'))
+      const step = placeNewStep(goal.steps, { ...createStep(title, 'app'), parentId: parentId ?? null })
       commit(
         (state) =>
           upsertStep(
             state,
-            { goalId, id: step.id, title: step.title, x: step.x, y: step.y, source: 'app' },
+            {
+              goalId,
+              id: step.id,
+              title: step.title,
+              parentId: step.parentId,
+              x: step.x,
+              y: step.y,
+              source: 'app',
+            },
             'app',
             new Date(step.updatedAt),
           ),
@@ -646,15 +659,34 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
     [commit],
   )
 
+  const nestStep = useCallback(
+    (goalId: string, stepId: string, parentId: string | null) => {
+      commit((state) => upsertStep(state, { goalId, id: stepId, parentId }, 'app'), false)
+    },
+    [commit],
+  )
+
   const updateStep = useCallback(
-    (goalId: string, stepId: string, patch: Partial<{ title: string; status: StepStatus; hours: number | null }>) => {
-      const input: { goalId: string; id: string; title?: string; status?: StepStatus; hours?: number | null } = {
+    (
+      goalId: string,
+      stepId: string,
+      patch: Partial<{ title: string; status: StepStatus; hours: number | null; blocksChildren: boolean }>,
+    ) => {
+      const input: {
+        goalId: string
+        id: string
+        title?: string
+        status?: StepStatus
+        hours?: number | null
+        blocksChildren?: boolean
+      } = {
         goalId,
         id: stepId,
       }
       if (patch.title !== undefined) input.title = patch.title
       if (patch.status !== undefined) input.status = patch.status
       if (patch.hours !== undefined) input.hours = cleanHours(patch.hours)
+      if (patch.blocksChildren !== undefined) input.blocksChildren = patch.blocksChildren
       commit((state) => upsertStep(state, input, 'app'), false)
     },
     [commit],
@@ -764,6 +796,7 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
       deleteGoal,
       addStep,
       updateStep,
+      nestStep,
       linkSteps,
       unlinkSteps,
       placeSteps,
@@ -797,6 +830,7 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
       deleteGoal,
       addStep,
       updateStep,
+      nestStep,
       linkSteps,
       unlinkSteps,
       placeSteps,

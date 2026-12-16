@@ -24,6 +24,8 @@ const at = (day: string) => new Date(`2026-12-${day}T00:00:00.000Z`)
 function step(partial: Partial<Step> & Pick<Step, 'id' | 'title'>): Step {
   return {
     status: 'not-started',
+    parentId: null,
+    blocksChildren: false,
     dependsOn: [],
     x: null,
     y: null,
@@ -123,6 +125,18 @@ describe('hub writes', () => {
     state = deleteGoal(state, 'g', 'mark', at('06'))
     expect(state.goals).toEqual([])
     expect(state.tombstones.some((item) => item.kind === 'goal' && item.id === 'g')).toBe(true)
+  })
+
+  it('keeps a sub-step and whether it blocks its children', () => {
+    let state = upsertGoal(emptyHub(), { id: 'g', title: 'Thesis' }, 'app', at('01'))
+    state = upsertStep(state, { goalId: 'g', id: 'gate', title: 'Read' }, 'app', at('01'))
+    state = upsertStep(state, { goalId: 'g', id: 'p', title: 'Draft', dependsOn: ['gate'], blocksChildren: true }, 'app', at('01'))
+    state = upsertStep(state, { goalId: 'g', id: 'c', title: 'Opening', parentId: 'p', dependsOn: ['gate'] }, 'app', at('02'))
+    expect(state.goals[0]?.steps.find((step) => step.id === 'c')).toMatchObject({ parentId: 'p', blocksChildren: false })
+    expect(state.goals[0]?.steps.find((step) => step.id === 'p')?.blocksChildren).toBe(true)
+    state = deleteStep(state, 'g', 'p', 'app', at('03'))
+    expect(state.goals[0]?.steps.find((step) => step.id === 'c')?.parentId).toBeNull()
+    expect(() => upsertStep(state, { goalId: 'g', id: 'c', parentId: 'c' }, 'app', at('04'))).toThrow(/contain itself/)
   })
 
   it('rejects a dependency cycle and a missing goal', () => {

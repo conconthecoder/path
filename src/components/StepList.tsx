@@ -17,10 +17,16 @@ import {
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import {
+  blockingSteps,
   canLink,
+  childrenOf,
   effectiveStatus,
   LIMITS,
   nextStep,
+  parentWouldCycle,
+  stepDepth,
+  stepsUnlockedBy,
+  treeOrder,
   unfinishedDependencies,
   type Goal,
   type Step,
@@ -45,9 +51,67 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/utils'
 
-export function StepList({ goal, addRef }: { goal: Goal; addRef?: Ref<HTMLInputElement> }) {
+export function DependencyNotes({ step, steps }: { step: Step; steps: readonly Step[] }) {
+  const blocking = blockingSteps(step, steps)
+  const unlocks = stepsUnlockedBy(step, steps)
+  if (blocking.length === 0 && unlocks.length === 0) return null
+  return (
+    <div className="pb-2 text-[13px] leading-snug text-[#6f6f6f]">
+      {blocking.length > 0 ? <p>Blocked by {blocking.map((item) => item.title).join(', ')}</p> : null}
+      {unlocks.length > 0 ? <p>Unlocks {unlocks.map((item) => item.title).join(', ')}</p> : null}
+    </div>
+  )
+}
+
+export function StepOutline({ goal, showDeps }: { goal: Goal; showDeps: boolean }) {
+  const roots = goal.steps.filter((step) => !step.parentId || !goal.steps.some((item) => item.id === step.parentId))
+  if (goal.steps.length === 0) return <p className="mt-4 text-[15px] text-[#9a9a9a]">No steps yet.</p>
+  return (
+    <ol className="mt-4" aria-label="Steps">
+      {roots.map((step) => (
+        <OutlineNode key={step.id} goal={goal} step={step} showDeps={showDeps} />
+      ))}
+    </ol>
+  )
+}
+
+function OutlineNode({ goal, step, showDeps }: { goal: Goal; step: Step; showDeps: boolean }) {
+  const status = effectiveStatus(step, goal.steps)
+  const children = childrenOf(goal.steps, step.id)
+  return (
+    <li className="py-1.5">
+      <p className="text-[16px] leading-snug">
+        <span className="mr-3 text-[13px] text-[#6f6f6f]">
+          {status === 'in-progress' ? 'In progress' : status === 'not-started' ? 'Not started' : status === 'blocked' ? 'Blocked' : 'Done'}
+        </span>
+        <span className={status === 'done' ? 'text-[#8f8f8f] line-through decoration-white/30' : 'text-white'}>{step.title}</span>
+      </p>
+      {showDeps ? <DependencyNotes step={step} steps={goal.steps} /> : null}
+      {children.length > 0 ? (
+        <ol className="pl-[1.15rem]">
+          {children.map((child) => (
+            <OutlineNode key={child.id} goal={goal} step={child} showDeps={showDeps} />
+          ))}
+        </ol>
+      ) : null}
+    </li>
+  )
+}
+
+export function StepList({
+  goal,
+  addRef,
+  showDeps = false,
+  embedded = false,
+}: {
+  goal: Goal
+  addRef?: Ref<HTMLInputElement>
+  showDeps?: boolean
+  embedded?: boolean
+}) {
   const { addStep, moveStep } = useGoals()
   const [draft, setDraft] = useState('')
+  const [parentFor, setParentFor] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [announcement, setAnnouncement] = useState('')
   const sensors = useSensors(
@@ -71,9 +135,14 @@ export function StepList({ goal, addRef }: { goal: Goal; addRef?: Ref<HTMLInputE
   function onDragEnd(event: DragEndEvent) {
     const { active, over } = event
     if (!over || active.id === over.id) return
-    const from = goal.steps.findIndex((step) => step.id === active.id)
-    const to = goal.steps.findIndex((step) => step.id === over.id)
-    commitMove(from, to, false)
+    const fromStep = goal.steps.find((step) => step.id === active.id)
+    const toStep = goal.steps.find((step) => step.id === over.id)
+    if (!fromStep || !toStep || (fromStep.parentId ?? null) !== (toStep.parentId ?? null)) return
+    commitMove(
+      goal.steps.findIndex((step) => step.id === fromStep.id),
+      goal.steps.findIndex((step) => step.id === toStep.id),
+      false,
+    )
   }
 
   function add(event: FormEvent) {
@@ -81,17 +150,21 @@ export function StepList({ goal, addRef }: { goal: Goal; addRef?: Ref<HTMLInputE
     const title = draft.trim()
     if (!title) return
     try {
-      addStep(goal.id, title)
+      addStep(goal.id, title, parentFor)
       setDraft('')
+      setParentFor(null)
       setError(null)
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Could not add that step.')
     }
   }
 
+  const ordered = treeOrder(goal.steps)
+  const parentTitle = parentFor ? goal.steps.find((step) => step.id === parentFor)?.title : null
+
   return (
-    <section className="mt-16">
-      <h2 className="text-[13px] text-[#9a9a9a]">Steps</h2>
+    <section className={embedded ? 'mt-4' : 'mt-16'}>
+      {embedded ? null : <h2 className="text-[13px] text-[#9a9a9a]">Steps</h2>}
       {goal.steps.length > 1 ? (
         <p className="mt-2 text-[13px] leading-relaxed text-[#9a9a9a]">
           Drag a handle to reorder. Alt and the arrow keys work too.
@@ -101,16 +174,18 @@ export function StepList({ goal, addRef }: { goal: Goal; addRef?: Ref<HTMLInputE
         {announcement}
       </p>
       <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
-        <SortableContext items={goal.steps.map((step) => step.id)} strategy={verticalListSortingStrategy}>
+        <SortableContext items={ordered.map((step) => step.id)} strategy={verticalListSortingStrategy}>
           <ol className="mt-4" aria-label="Steps">
-            {goal.steps.map((step, index) => (
+            {ordered.map((step) => (
               <StepRow
                 key={step.id}
                 goal={goal}
                 step={step}
-                index={index}
+                index={goal.steps.findIndex((item) => item.id === step.id)}
                 current={step.id === currentId}
+                showDeps={showDeps}
                 onMove={commitMove}
+                onAddChild={() => setParentFor(step.id)}
               />
             ))}
           </ol>
@@ -125,7 +200,7 @@ export function StepList({ goal, addRef }: { goal: Goal; addRef?: Ref<HTMLInputE
           ref={addRef}
           value={draft}
           maxLength={LIMITS.step}
-          placeholder="Add a step"
+          placeholder={parentTitle ? `Sub-step of ${parentTitle}` : 'Add a step'}
           autoComplete="off"
           enterKeyHint="done"
           onChange={(event) => setDraft(event.target.value)}
@@ -135,6 +210,11 @@ export function StepList({ goal, addRef }: { goal: Goal; addRef?: Ref<HTMLInputE
         <TextButton type="submit" disabled={!draft.trim()} className="disabled:opacity-30">
           Add
         </TextButton>
+        {parentFor ? (
+          <TextButton type="button" onClick={() => setParentFor(null)}>
+            Top level
+          </TextButton>
+        ) : null}
       </form>
       {error ? <p className="mt-3 text-[14px] text-[#9a9a9a]">{error}</p> : null}
     </section>
@@ -153,18 +233,25 @@ function StepRow({
   step,
   index,
   current,
+  showDeps,
   onMove,
+  onAddChild,
 }: {
   goal: Goal
   step: Step
   index: number
   current: boolean
+  showDeps: boolean
   onMove: (from: number, to: number, focusGrip: boolean) => void
+  onAddChild: () => void
 }) {
-  const { updateStep, deleteStep, linkSteps, unlinkSteps } = useGoals()
+  const { updateStep, deleteStep, linkSteps, unlinkSteps, nestStep } = useGoals()
   const shown = effectiveStatus(step, goal.steps)
   const waiting = unfinishedDependencies(step, goal.steps)
   const others = goal.steps.filter((item) => item.id !== step.id)
+  const siblings = goal.steps.filter((item) => (item.parentId ?? null) === (step.parentId ?? null))
+  const siblingIndex = siblings.findIndex((item) => item.id === step.id)
+  const depth = stepDepth(goal.steps, step)
   const [confirming, setConfirming] = useState(false)
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: step.id,
@@ -180,11 +267,11 @@ function StepRow({
   return (
     <li
       ref={setNodeRef}
-      style={style}
       className={cn(
         'group grid grid-cols-[2.75rem_2.75rem_minmax(0,1fr)_2.75rem] items-start',
         isDragging && 'opacity-50',
       )}
+      style={{ ...style, paddingLeft: `${depth * 1.15}rem` }}
     >
       <button
         type="button"
@@ -198,7 +285,9 @@ function StepRow({
           if (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
             event.preventDefault()
             event.stopPropagation()
-            onMove(index, event.key === 'ArrowUp' ? index - 1 : index + 1, true)
+            const neighbor = siblings[siblingIndex + (event.key === 'ArrowUp' ? -1 : 1)]
+            if (!neighbor) return
+            onMove(index, goal.steps.findIndex((item) => item.id === neighbor.id), true)
             return
           }
           dragKeyDown?.(event)
@@ -244,6 +333,7 @@ function StepRow({
             <SourceTag source={step.source} />
           </p>
         ) : null}
+        {showDeps ? <DependencyNotes step={step} steps={goal.steps} /> : null}
         {waiting.length > 0 || (step.hours !== null && step.hours > 0) ? (
           <p className="pb-2 text-[13px] leading-snug text-[#9a9a9a]">
             {waiting.length > 0 ? `After ${waiting.map((item) => item.title).join(', ')}` : null}
@@ -266,18 +356,63 @@ function StepRow({
         <DropdownMenuContent align="end" className="min-w-40 rounded-none bg-black p-1 shadow-none ring-white/20">
           <DropdownMenuItem
             className="min-h-11 rounded-none px-3 text-[15px]"
-            disabled={index === 0}
-            onSelect={() => onMove(index, index - 1, false)}
+            disabled={siblingIndex <= 0}
+            onSelect={() => {
+              const neighbor = siblings[siblingIndex - 1]
+              if (!neighbor) return
+              onMove(index, goal.steps.findIndex((item) => item.id === neighbor.id), false)
+            }}
           >
             Move up
           </DropdownMenuItem>
           <DropdownMenuItem
             className="min-h-11 rounded-none px-3 text-[15px]"
-            disabled={index === goal.steps.length - 1}
-            onSelect={() => onMove(index, index + 1, false)}
+            disabled={siblingIndex === siblings.length - 1}
+            onSelect={() => {
+              const neighbor = siblings[siblingIndex + 1]
+              if (!neighbor) return
+              onMove(index, goal.steps.findIndex((item) => item.id === neighbor.id), false)
+            }}
           >
             Move down
           </DropdownMenuItem>
+          <DropdownMenuItem className="min-h-11 rounded-none px-3 text-[15px]" onSelect={onAddChild}>
+            Add sub-step
+          </DropdownMenuItem>
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger className="min-h-11 rounded-none px-3 text-[15px] focus:bg-white/10 focus:text-white data-[state=open]:bg-white/10">
+              Inside
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent className="max-h-72 min-w-44 rounded-none bg-black p-1 shadow-none ring-white/20">
+              <DropdownMenuItem
+                className="min-h-11 rounded-none px-3 text-[15px]"
+                disabled={!step.parentId}
+                onSelect={() => nestStep(goal.id, step.id, null)}
+              >
+                Top level
+              </DropdownMenuItem>
+              {others.map((other) => (
+                <DropdownMenuItem
+                  key={other.id}
+                  className="min-h-11 rounded-none px-3 text-[15px]"
+                  disabled={other.id === step.parentId || parentWouldCycle(goal.steps, step.id, other.id)}
+                  onSelect={() => nestStep(goal.id, step.id, other.id)}
+                >
+                  {other.title}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+          {step.dependsOn.length > 0 ? (
+            <DropdownMenuCheckboxItem
+              checked={step.blocksChildren}
+              className="min-h-11 rounded-none pr-3 pl-8 text-[15px] focus:bg-white/10 focus:text-white"
+              onSelect={(event) => event.preventDefault()}
+              onCheckedChange={(next) => updateStep(goal.id, step.id, { blocksChildren: next === true })}
+            >
+              Block sub-steps
+            </DropdownMenuCheckboxItem>
+          ) : null}
           <DropdownMenuSub>
             <DropdownMenuSubTrigger className="min-h-11 rounded-none px-3 text-[15px] focus:bg-white/10 focus:text-white data-[state=open]:bg-white/10">
               Status
