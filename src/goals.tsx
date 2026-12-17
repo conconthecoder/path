@@ -21,6 +21,7 @@ import {
   reorderGoalSteps,
   reorderTodos,
   sameHubContent,
+  setChannelCount,
   setMoney as writeMoney,
   setNowBoard,
   setUsageMeter,
@@ -31,6 +32,7 @@ import {
   type Activity,
   type HubState,
 } from './hub.ts'
+import { type ChannelBoard } from './channels.ts'
 import { type MoneyLedger, type UsageBoard } from './money.ts'
 import {
   CapacityError,
@@ -83,6 +85,7 @@ type Local = {
   days: TodoDay[]
   money: MoneyLedger | null
   usage: UsageBoard | null
+  channels: ChannelBoard | null
   revision: number
   tombstones: SyncMeta['tombstones']
   activity: Activity[]
@@ -95,6 +98,7 @@ type Store = {
   days: TodoDay[]
   money: MoneyLedger | null
   usage: UsageBoard | null
+  channels: ChannelBoard | null
   activity: Activity[]
   saveMessage: string | null
   syncStatus: SyncStatus
@@ -118,6 +122,7 @@ type Store = {
   setNow: (board: NowBoard) => void
   setMoney: (patch: MoneyPatch) => void
   setUsage: (id: string, percent: number) => void
+  setChannel: (id: string, count: number) => void
   deleteGoal: (id: string) => void
   addStep: (goalId: string, title: string, parentId?: string | null) => void
   updateStep: (
@@ -154,13 +159,14 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
   const [initial] = useState(loadState)
   const [local, setLocal] = useState<Local>(() =>
     initial.kind === 'corrupt'
-      ? { goals: [], now: emptyNow(), days: [], money: null, usage: null, revision: 0, tombstones: [], activity: [], base: null }
+      ? { goals: [], now: emptyNow(), days: [], money: null, usage: null, channels: null, revision: 0, tombstones: [], activity: [], base: null }
       : {
           goals: initial.goals,
           now: initial.now,
           days: initial.days,
           money: initial.money,
           usage: initial.usage,
+          channels: initial.channels,
           revision: initial.meta.revision,
           tombstones: initial.meta.tombstones,
           activity: initial.meta.activity,
@@ -212,6 +218,7 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
       days: [],
       money: null,
       usage: null,
+      channels: null,
       revision: 0,
       tombstones: [],
       activity: [],
@@ -242,6 +249,7 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
       days: next.days,
       money: next.money,
       usage: next.usage,
+      channels: next.channels,
       revision: current.revision,
       tombstones: next.tombstones,
       activity: next.activity,
@@ -268,6 +276,7 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
       days: incoming.days,
       money: incoming.money ?? current.money,
       usage: incoming.usage ?? current.usage,
+      channels: incoming.channels ?? current.channels,
       revision: incoming.revision,
       tombstones: incoming.tombstones,
       activity: incoming.activity,
@@ -413,6 +422,7 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
       days: decision.state.days,
       money: decision.state.money ?? current.money,
       usage: decision.state.usage ?? current.usage,
+      channels: decision.state.channels ?? current.channels,
       revision: current.revision,
       tombstones: decision.state.tombstones,
       activity: decision.state.activity,
@@ -484,6 +494,7 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
       local.days,
       local.money,
       local.usage,
+      local.channels,
     )
     setSaveMessage(result.ok ? null : result.message)
     if (origin.current === 'user') {
@@ -701,6 +712,13 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
     [commit],
   )
 
+  const setChannel = useCallback(
+    (id: string, count: number) => {
+      commit((state) => setChannelCount(state, { id, count }, 'app'), false)
+    },
+    [commit],
+  )
+
   const deleteGoal = useCallback(
     (id: string) => {
       commit((state) => removeGoal(state, id, 'app'), false)
@@ -906,6 +924,7 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
       days: local.days,
       money: local.money,
       usage: local.usage,
+      channels: local.channels,
       activity: local.activity,
       saveMessage,
       syncStatus: !desktopReady ? 'syncing' : settings.token ? syncStatus : 'local',
@@ -926,6 +945,7 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
       setNow,
       setMoney,
       setUsage,
+      setChannel,
       deleteGoal,
       addStep,
       updateStep,
@@ -951,6 +971,7 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
       local.days,
       local.money,
       local.usage,
+      local.channels,
       local.activity,
       saveMessage,
       desktopReady,
@@ -972,6 +993,7 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
       setNow,
       setMoney,
       setUsage,
+      setChannel,
       deleteGoal,
       addStep,
       updateStep,
@@ -1008,6 +1030,7 @@ function toHub(local: Local): HubState {
     days: local.days,
     money: local.money,
     usage: local.usage,
+    channels: local.channels,
     tombstones: local.tombstones,
     activity: local.activity,
   }
@@ -1034,6 +1057,7 @@ function snapshotFrom(local: Local): HubState {
     days: local.days,
     money: local.money,
     usage: local.usage,
+    channels: local.channels,
     tombstones: local.tombstones,
     activity: local.activity,
   }

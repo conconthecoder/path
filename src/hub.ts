@@ -1,6 +1,15 @@
 import {
+  emptyChannels,
+  labelForChannel,
+  parseChannels,
+  readCount,
+  type ChannelBoard,
+  type InfoChannel,
+} from './channels.ts'
+import {
   emptyMoney,
   emptyUsage,
+  labelForMeter,
   parseMoney,
   parseUsage,
   readAmount,
@@ -112,8 +121,10 @@ export type HubState = {
   days: TodoDay[]
   /** Null when an older payload did not include Money. The app shows the defaults. */
   money: MoneyLedger | null
-  /** Null when an older payload did not include Usage. The app shows Grok at 50%. */
+  /** Null when an older payload did not include Usage. The app shows Grok, Claude, and Chat. */
   usage: UsageBoard | null
+  /** Null when an older payload did not include channels. The app shows each count at zero. */
+  channels: ChannelBoard | null
   tombstones: Tombstone[]
   activity: Activity[]
 }
@@ -177,6 +188,7 @@ export function emptyHub(now = new Date(0)): HubState {
     days: [],
     money: emptyMoney(at),
     usage: emptyUsage(at),
+    channels: emptyChannels(at),
     tombstones: [],
     activity: [],
   }
@@ -208,9 +220,11 @@ export function parseHubState(data: unknown): HubState {
   assertWithinLimits(goals)
   let money: MoneyLedger | null
   let usage: UsageBoard | null
+  let channels: ChannelBoard | null
   try {
     money = parseMoney(record.money)
     usage = parseUsage(record.usage)
+    channels = parseChannels(record.channels)
   } catch (error) {
     throw new HubError(400, error instanceof Error ? error.message : 'State could not be read.')
   }
@@ -224,6 +238,7 @@ export function parseHubState(data: unknown): HubState {
     days,
     money,
     usage,
+    channels,
     tombstones: parseTombstones(record.tombstones),
     activity: parseActivity(record.activity),
   }
@@ -636,6 +651,7 @@ export type MoneyPatch = {
   cash?: number
   online?: number
   tentative?: number
+  used?: number
 }
 
 export function setMoney(state: HubState, patch: MoneyPatch, actor: string, now = new Date()): HubState {
@@ -648,6 +664,7 @@ export function setMoney(state: HubState, patch: MoneyPatch, actor: string, now 
       cash: patch.cash === undefined ? current.cash : readAmount(patch.cash, current.cash, 'Cash'),
       online: patch.online === undefined ? current.online : readAmount(patch.online, current.online, 'Online'),
       tentative: patch.tentative === undefined ? current.tentative : readAmount(patch.tentative, current.tentative, 'Tentative'),
+      used: patch.used === undefined ? current.used : readAmount(patch.used, current.used, 'Used'),
       updatedAt: at,
       updatedBy: by,
     }
@@ -676,7 +693,7 @@ export function setUsageMeter(
     throw new HubError(400, error instanceof Error ? error.message : 'Usage must be a percent.')
   }
   const existing = current.meters.find((meter) => meter.id === id)
-  const label = oneLine(input.label ?? existing?.label ?? (id === 'grok' ? 'Grok' : id), 40)
+  const label = oneLine(input.label ?? existing?.label ?? labelForMeter(id), 40)
   if (!label) throw new HubError(400, 'Usage needs a name.')
   let meters: UsageMeter[]
   if (existing) {
@@ -688,6 +705,37 @@ export function setUsageMeter(
   }
   const usage: UsageBoard = { meters, updatedAt: at, updatedBy: by }
   return { ...state, revision: state.revision + 1, updatedAt: at, usage }
+}
+
+export function setChannelCount(
+  state: HubState,
+  input: { id: string; count: number; label?: string },
+  actor: string,
+  now = new Date(),
+): HubState {
+  const by = resolveSource(actor)
+  const at = now.toISOString()
+  const current = state.channels ?? emptyChannels(state.updatedAt, APP_SOURCE)
+  const id = input.id.trim().toLowerCase().replace(/\s+/g, '')
+  if (!/^[a-z0-9][a-z0-9:_-]{0,39}$/.test(id)) throw new HubError(400, 'A channel needs a short name.')
+  let count: number
+  try {
+    count = readCount(input.count)
+  } catch (error) {
+    throw new HubError(400, error instanceof Error ? error.message : 'A count must be a whole number.')
+  }
+  const existing = current.channels.find((channel) => channel.id === id)
+  const label = oneLine(input.label ?? existing?.label ?? labelForChannel(id), 40)
+  if (!label) throw new HubError(400, 'A channel needs a name.')
+  let channels: InfoChannel[]
+  if (existing) {
+    if (existing.count === count && existing.label === label) return state
+    channels = current.channels.map((channel) => (channel.id === id ? { id, label, count } : channel))
+  } else {
+    if (current.channels.length >= 8) throw new HubError(400, 'Channels can’t hold more.')
+    channels = [...current.channels, { id, label, count }]
+  }
+  return { ...state, revision: state.revision + 1, updatedAt: at, channels: { channels, updatedAt: at, updatedBy: by } }
 }
 
 export function setNowBoard(state: HubState, board: NowBoard, actor: string, now = new Date()): HubState {
@@ -814,6 +862,7 @@ export function replaceHub(current: HubState, incoming: HubState, now = new Date
     days: incoming.days ?? [],
     money: incoming.money ?? current.money,
     usage: incoming.usage ?? current.usage,
+    channels: incoming.channels ?? current.channels,
     tombstones: incoming.tombstones.slice(-TOMBSTONE_LIMIT),
     activity: incoming.activity.slice(-ACTIVITY_LIMIT),
   }
@@ -837,6 +886,7 @@ export function mergeHub(local: HubState, remote: HubState, base: HubState | nul
     days,
     money: mergeStamp(local.money ?? null, remote.money ?? null),
     usage: mergeStamp(local.usage ?? null, remote.usage ?? null),
+    channels: mergeStamp(local.channels ?? null, remote.channels ?? null),
     tombstones: kept,
     activity: mergeActivity(local.activity, remote.activity),
   }
@@ -1535,6 +1585,7 @@ function pack(state: HubState): unknown {
     days: state.days,
     money: state.money,
     usage: state.usage,
+    channels: state.channels,
     tombstones: state.tombstones,
     activity: state.activity,
   }

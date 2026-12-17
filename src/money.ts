@@ -6,6 +6,12 @@ export const DEFAULT_ONLINE = 74
 /** Grok usage shown until someone edits Usage. */
 export const DEFAULT_GROK_PERCENT = 50
 
+/** Claude usage shown until someone edits Usage. */
+export const DEFAULT_CLAUDE_PERCENT = 20
+
+/** Chat usage shown until someone edits Usage. */
+export const DEFAULT_CHAT_PERCENT = 20
+
 export const USAGE_LIMIT = 8
 export const METER_ID_LIMIT = 40
 
@@ -13,6 +19,8 @@ export type MoneyLedger = {
   cash: number
   online: number
   tentative: number
+  /** Spent or set aside. Not part of the collapsed total. */
+  used: number
   updatedAt: string
   updatedBy: string
 }
@@ -31,16 +39,27 @@ export type UsageBoard = {
 
 const EPOCH = '1970-01-01T00:00:00.000Z'
 
+const DEFAULT_METERS: readonly UsageMeter[] = [
+  { id: 'grok', label: 'Grok', percent: DEFAULT_GROK_PERCENT },
+  { id: 'claude', label: 'Claude', percent: DEFAULT_CLAUDE_PERCENT },
+  { id: 'chat', label: 'Chat', percent: DEFAULT_CHAT_PERCENT },
+]
+
 export function emptyMoney(at = EPOCH, by = APP_SOURCE): MoneyLedger {
-  return { cash: 0, online: DEFAULT_ONLINE, tentative: 0, updatedAt: at, updatedBy: by }
+  return { cash: 0, online: DEFAULT_ONLINE, tentative: 0, used: 0, updatedAt: at, updatedBy: by }
 }
 
 export function emptyUsage(at = EPOCH, by = APP_SOURCE): UsageBoard {
   return {
-    meters: [{ id: 'grok', label: 'Grok', percent: DEFAULT_GROK_PERCENT }],
+    meters: DEFAULT_METERS.map((meter) => ({ ...meter })),
     updatedAt: at,
     updatedBy: by,
   }
+}
+
+/** Cash plus Online. Tentative and Used stay in the breakdown. */
+export function availableMoney(money: Pick<MoneyLedger, 'cash' | 'online'>): number {
+  return Math.round((money.cash + money.online) * 100) / 100
 }
 
 /** What Now shows. A missing ledger is the default, so older saves still read cleanly. */
@@ -48,12 +67,26 @@ export function shownMoney(money: MoneyLedger | null | undefined): MoneyLedger {
   return money ?? emptyMoney()
 }
 
+/** Defaults fill any meter an older board never stored, without writing them back. */
 export function shownUsage(usage: UsageBoard | null | undefined): UsageBoard {
-  return usage ?? emptyUsage()
+  const base = usage ?? emptyUsage()
+  const known = new Set(DEFAULT_METERS.map((meter) => meter.id))
+  return {
+    ...base,
+    meters: [
+      ...DEFAULT_METERS.map((meter) => ({ ...(base.meters.find((item) => item.id === meter.id) ?? meter) })),
+      ...base.meters.filter((meter) => !known.has(meter.id)).map((meter) => ({ ...meter })),
+    ],
+  }
 }
 
 export function sameMoney(left: MoneyLedger, right: MoneyLedger): boolean {
-  return left.cash === right.cash && left.online === right.online && left.tentative === right.tentative
+  return (
+    left.cash === right.cash &&
+    left.online === right.online &&
+    left.tentative === right.tentative &&
+    left.used === right.used
+  )
 }
 
 export function formatDollars(value: number): string {
@@ -75,6 +108,7 @@ export function parseMoney(value: unknown): MoneyLedger | null {
     cash: readAmount(record.cash, 0, 'Cash'),
     online: readAmount(record.online, DEFAULT_ONLINE, 'Online'),
     tentative: readAmount(record.tentative, 0, 'Tentative'),
+    used: readAmount(record.used, 0, 'Used'),
     updatedAt: at,
     updatedBy: by,
   }
@@ -128,9 +162,15 @@ function readMeterId(value: unknown): string | null {
   return cleaned
 }
 
-function labelFromId(id: string): string {
+export function labelForMeter(id: string): string {
   if (id === 'grok') return 'Grok'
+  if (id === 'claude') return 'Claude'
+  if (id === 'chat') return 'Chat'
   return id.slice(0, 1).toUpperCase() + id.slice(1)
+}
+
+function labelFromId(id: string): string {
+  return labelForMeter(id)
 }
 
 function readActor(value: unknown): string {

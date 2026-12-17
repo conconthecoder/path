@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { emptyHub, mergeHub, parseHubState, replaceHub, setMoney, setUsageMeter } from './hub.ts'
 import {
+  DEFAULT_CHAT_PERCENT,
+  DEFAULT_CLAUDE_PERCENT,
   DEFAULT_GROK_PERCENT,
   DEFAULT_ONLINE,
+  availableMoney,
   emptyMoney,
   emptyUsage,
   parseMoney,
@@ -14,14 +17,23 @@ import {
 const at = (minute: string) => new Date(`2026-12-16T00:${minute}:00.000Z`)
 
 describe('money and usage', () => {
-  it('shows Online $74, Cash $0, Tentative $0, and Grok at 50% when a payload omits them', () => {
+  it('shows Online $74, Cash $0, Tentative $0, Used $0, and the three meters when a payload omits them', () => {
     const parsed = parseHubState({ version: 3, goals: [] })
     expect(parsed.money).toBeNull()
     expect(parsed.usage).toBeNull()
-    expect(shownMoney(parsed.money)).toMatchObject({ cash: 0, online: DEFAULT_ONLINE, tentative: 0 })
-    expect(shownUsage(parsed.usage).meters).toEqual([{ id: 'grok', label: 'Grok', percent: DEFAULT_GROK_PERCENT }])
+    expect(parsed.channels).toBeNull()
+    const money = shownMoney(parsed.money)
+    expect(money).toMatchObject({ cash: 0, online: DEFAULT_ONLINE, tentative: 0, used: 0 })
+    expect(availableMoney(money)).toBe(74)
+    expect(shownUsage(parsed.usage).meters).toEqual([
+      { id: 'grok', label: 'Grok', percent: DEFAULT_GROK_PERCENT },
+      { id: 'claude', label: 'Claude', percent: DEFAULT_CLAUDE_PERCENT },
+      { id: 'chat', label: 'Chat', percent: DEFAULT_CHAT_PERCENT },
+    ])
     expect(DEFAULT_ONLINE).toBe(74)
     expect(DEFAULT_GROK_PERCENT).toBe(50)
+    expect(DEFAULT_CLAUDE_PERCENT).toBe(20)
+    expect(DEFAULT_CHAT_PERCENT).toBe(20)
   })
 
   it('keeps an edited ledger across replace and merge, and does not let an old payload wipe it', () => {
@@ -46,11 +58,19 @@ describe('money and usage', () => {
       cash: 5,
       online: 74,
       tentative: 1,
+      used: 0,
     })
-    expect(parseUsage({ meters: [{ id: 'grok', label: 'Grok', percent: 12 }] })?.meters[0]?.percent).toBe(12)
+    const grokOnly = parseUsage({ meters: [{ id: 'grok', label: 'Grok', percent: 12 }] })
+    expect(grokOnly?.meters).toEqual([{ id: 'grok', label: 'Grok', percent: 12 }])
+    expect(shownUsage(grokOnly).meters.map((meter) => [meter.id, meter.percent])).toEqual([
+      ['grok', 12],
+      ['claude', 20],
+      ['chat', 20],
+    ])
     expect(parseMoney(undefined)).toBeNull()
-    expect(emptyMoney().online).toBe(74)
-    expect(emptyUsage().meters[0]?.percent).toBe(50)
+    expect(emptyMoney()).toMatchObject({ online: 74, used: 0 })
+    expect(emptyUsage().meters.map((meter) => meter.percent)).toEqual([50, 20, 20])
+    expect(availableMoney({ cash: 12.1, online: 0.2 })).toBe(12.3)
   })
 
   it('rejects a money value that is not a number and ignores a no-op edit', () => {
@@ -59,8 +79,20 @@ describe('money and usage', () => {
     expect(setMoney(hub, { online: 74, cash: 0, tentative: 0 }, 'app', at('02'))).toBe(hub)
   })
 
-  it('can add another usage meter beside Grok', () => {
-    const next = setUsageMeter(emptyHub(at('01')), { id: 'claude', label: 'Claude', percent: 10 }, 'app', at('02'))
-    expect(next.usage?.meters.map((meter) => meter.id)).toEqual(['grok', 'claude'])
+  it('keeps Claude and Chat when one of them is edited', () => {
+    const next = setUsageMeter(emptyHub(at('01')), { id: 'claude', percent: 10 }, 'app', at('02'))
+    expect(next.usage?.meters.map((meter) => [meter.id, meter.percent])).toEqual([
+      ['grok', 50],
+      ['claude', 10],
+      ['chat', 20],
+    ])
+  })
+
+  it('stores Used and does not let an older payload erase it', () => {
+    const edited = setMoney(emptyHub(at('01')), { cash: 40, online: 10, used: 6 }, 'app', at('02'))
+    expect(edited.money).toMatchObject({ cash: 40, online: 10, used: 6 })
+    expect(availableMoney(edited.money!)).toBe(50)
+    const kept = replaceHub(edited, parseHubState({ version: 3, goals: [] }), at('03'))
+    expect(kept.money?.used).toBe(6)
   })
 })
