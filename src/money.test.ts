@@ -88,6 +88,30 @@ describe('money and usage', () => {
     ])
   })
 
+  it('edits every money field and keeps the collapsed total as cash plus online', () => {
+    let hub = emptyHub(at('01'))
+    hub = setMoney(hub, { cash: 15 }, 'app', at('02'))
+    hub = setMoney(hub, { online: 25.5 }, 'app', at('03'))
+    hub = setMoney(hub, { tentative: 8 }, 'app', at('04'))
+    hub = setMoney(hub, { used: 4 }, 'app', at('05'))
+    expect(hub.money).toMatchObject({ cash: 15, online: 25.5, tentative: 8, used: 4 })
+    expect(availableMoney(hub.money!)).toBe(40.5)
+    hub = setMoney(hub, { tentative: 99, used: 70 }, 'app', at('06'))
+    expect(availableMoney(hub.money!)).toBe(40.5)
+  })
+
+  it('clamps each usage meter to a percent from 0 to 100', () => {
+    let hub = emptyHub(at('01'))
+    hub = setUsageMeter(hub, { id: 'grok', percent: 150 }, 'app', at('02'))
+    hub = setUsageMeter(hub, { id: 'claude', percent: -4 }, 'app', at('03'))
+    hub = setUsageMeter(hub, { id: 'chat', percent: 20.6 }, 'app', at('04'))
+    expect(hub.usage?.meters.map((meter) => [meter.id, meter.percent])).toEqual([
+      ['grok', 100],
+      ['claude', 0],
+      ['chat', 21],
+    ])
+  })
+
   it('stores Used and does not let an older payload erase it', () => {
     const edited = setMoney(emptyHub(at('01')), { cash: 40, online: 10, used: 6 }, 'app', at('02'))
     expect(edited.money).toMatchObject({ cash: 40, online: 10, used: 6 })

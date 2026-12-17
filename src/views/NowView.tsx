@@ -1,8 +1,8 @@
-import { useEffect, useId, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { useGoals } from '../goals.tsx'
 import { dayItems, effectiveStatus, nextStatus, todayKey, type Goal, type Step, type StepStatus, type TodoItem } from '../model.ts'
 import { channelOpensInNewTab, shownChannels } from '../channels.ts'
-import { availableMoney, formatDollars, shownMoney, shownUsage } from '../money.ts'
+import { availableMoney, formatDollars, readPercent, shownMoney, shownUsage } from '../money.ts'
 import { SLICE_LIMIT } from '../tree-slice.ts'
 import {
   addToNow,
@@ -371,12 +371,22 @@ function LedgerBar() {
   const feed = shownChannels(channels).channels
   const [moneyOpen, setMoneyOpen] = useState(false)
   const [channelsOpen, setChannelsOpen] = useState(false)
+  const [usageEdit, setUsageEdit] = useState<string | null>(null)
+  const [moneyEdit, setMoneyEdit] = useState<'cash' | 'online' | 'tentative' | 'used' | null>(null)
+  const amounts = [
+    { key: 'cash' as const, label: 'Cash', value: shown.cash },
+    { key: 'online' as const, label: 'Online', value: shown.online },
+    { key: 'tentative' as const, label: 'Tentative', value: shown.tentative },
+    { key: 'used' as const, label: 'Used', value: shown.used },
+  ]
   return (
     <div className="mb-8">
       <div className="flex flex-wrap items-baseline gap-x-8 gap-y-2">
         <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1" data-testid="now-money">
           <span className="text-[13px] text-[#9a9a9a]">Money</span>
-          <span className="text-[15px] text-white">{formatDollars(availableMoney(shown))}</span>
+          <span className="text-[15px] text-white" data-testid="money-total">
+            {formatDollars(availableMoney(shown))}
+          </span>
           <button
             type="button"
             data-testid="money-see-more"
@@ -386,19 +396,71 @@ function LedgerBar() {
           >
             {moneyOpen ? 'See less' : 'See more'}
           </button>
+          <button
+            type="button"
+            data-testid="money-edit"
+            aria-label="Edit money"
+            onClick={() => {
+              setMoneyOpen(true)
+              setMoneyEdit('cash')
+            }}
+            className="text-[13px] text-[#6f6f6f] hover:text-white"
+          >
+            Edit
+          </button>
         </p>
         <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1" data-testid="now-usage">
           {meters.map((meter) => (
-            <PercentField key={meter.id} label={meter.label} value={meter.percent} onCommit={(percent) => setUsage(meter.id, percent)} />
+            <InlineValue
+              key={meter.id}
+              testId={`usage-${meter.id}`}
+              label={meter.label}
+              display={`${meter.percent}%`}
+              seed={String(meter.percent)}
+              suffix="%"
+              inputMode="numeric"
+              ariaLabel={`${meter.label} usage`}
+              open={usageEdit === meter.id}
+              onOpen={() => setUsageEdit(meter.id)}
+              onClose={() => setUsageEdit((current) => (current === meter.id ? null : current))}
+              onCommit={(raw) => {
+                const next = Number(raw)
+                if (raw.trim() !== '' && Number.isFinite(next)) setUsage(meter.id, readPercent(next))
+              }}
+            />
           ))}
+          <button
+            type="button"
+            data-testid="usage-edit"
+            aria-label="Edit usage"
+            onClick={() => setUsageEdit(meters[0]?.id ?? null)}
+            className="text-[13px] text-[#6f6f6f] hover:text-white"
+          >
+            Edit
+          </button>
         </p>
       </div>
       {moneyOpen ? (
         <p className="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1" data-testid="now-money-detail">
-          <AmountField label="Cash" value={shown.cash} onCommit={(cash) => setMoney({ cash })} />
-          <AmountField label="Online" value={shown.online} onCommit={(online) => setMoney({ online })} />
-          <AmountField label="Tentative" value={shown.tentative} onCommit={(tentative) => setMoney({ tentative })} />
-          <AmountField label="Used" value={shown.used} onCommit={(used) => setMoney({ used })} />
+          {amounts.map((amount) => (
+            <InlineValue
+              key={amount.key}
+              testId={`money-${amount.key}`}
+              label={amount.label}
+              display={formatDollars(amount.value)}
+              seed={String(amount.value)}
+              prefix="$"
+              inputMode="decimal"
+              ariaLabel={amount.label}
+              open={moneyEdit === amount.key}
+              onOpen={() => setMoneyEdit(amount.key)}
+              onClose={() => setMoneyEdit((current) => (current === amount.key ? null : current))}
+              onCommit={(raw) => {
+                const next = Number(raw)
+                if (raw.trim() !== '' && Number.isFinite(next)) setMoney({ [amount.key]: next })
+              }}
+            />
+          ))}
         </p>
       ) : null}
       <div className="mt-3 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
@@ -465,23 +527,58 @@ function ChannelSee({ href, label }: { href: string; label: string }) {
   )
 }
 
-function AmountField({ label, value, onCommit }: { label: string; value: number; onCommit: (value: number) => void }) {
-  const [editing, setEditing] = useState(false)
-  const [draft, setDraft] = useState('')
-  function commit() {
-    const next = Number(draft)
-    if (draft.trim() !== '' && Number.isFinite(next)) onCommit(next)
-    setEditing(false)
+function InlineValue({
+  testId,
+  label,
+  display,
+  seed,
+  prefix,
+  suffix,
+  inputMode,
+  ariaLabel,
+  open,
+  onOpen,
+  onClose,
+  onCommit,
+}: {
+  testId: string
+  label: string
+  display: string
+  seed: string
+  prefix?: string
+  suffix?: string
+  inputMode: 'decimal' | 'numeric'
+  ariaLabel: string
+  open: boolean
+  onOpen: () => void
+  onClose: () => void
+  onCommit: (raw: string) => void
+}) {
+  const [draft, setDraft] = useState(seed)
+  const [wasOpen, setWasOpen] = useState(open)
+  const skipCommit = useRef(false)
+  if (open !== wasOpen) {
+    setWasOpen(open)
+    if (open) setDraft(seed)
   }
-  if (editing) {
+  function commit() {
+    if (skipCommit.current) {
+      skipCommit.current = false
+      onClose()
+      return
+    }
+    onCommit(draft)
+    onClose()
+  }
+  if (open) {
     return (
-      <label className="inline-flex items-baseline gap-1 text-[15px] text-white">
+      <label className="inline-flex items-baseline gap-1 text-[15px] text-white" data-testid={testId}>
         <span className="text-[13px] text-[#9a9a9a]">{label}</span>
-        <span>$</span>
+        {prefix ? <span>{prefix}</span> : null}
         <input
           autoFocus
-          inputMode="decimal"
-          aria-label={label}
+          inputMode={inputMode}
+          aria-label={ariaLabel}
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           onBlur={commit}
@@ -490,57 +587,28 @@ function AmountField({ label, value, onCommit }: { label: string; value: number;
               event.preventDefault()
               commit()
             }
-            if (event.key === 'Escape') setEditing(false)
-          }}
-          className="w-16 border-0 border-b border-white/30 bg-transparent text-[15px] text-white outline-none"
-        />
-      </label>
-    )
-  }
-  return (
-    <button type="button" onClick={() => { setDraft(String(value)); setEditing(true) }} className="inline-flex items-baseline gap-1 text-[15px] text-white">
-      <span className="text-[13px] text-[#9a9a9a]">{label}</span>
-      {formatDollars(value)}
-    </button>
-  )
-}
-
-function PercentField({ label, value, onCommit }: { label: string; value: number; onCommit: (value: number) => void }) {
-  const [editing, setEditing] = useState(false)
-  const [draft, setDraft] = useState('')
-  function commit() {
-    const next = Number(draft)
-    if (draft.trim() !== '' && Number.isFinite(next)) onCommit(next)
-    setEditing(false)
-  }
-  if (editing) {
-    return (
-      <label className="inline-flex items-baseline gap-1 text-[15px] text-white">
-        <span className="text-[13px] text-[#9a9a9a]">{label}</span>
-        <input
-          autoFocus
-          inputMode="numeric"
-          aria-label={`${label} usage`}
-          value={draft}
-          onChange={(event) => setDraft(event.target.value)}
-          onBlur={commit}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter') {
+            if (event.key === 'Escape') {
               event.preventDefault()
-              commit()
+              skipCommit.current = true
+              onClose()
             }
-            if (event.key === 'Escape') setEditing(false)
           }}
-          className="w-12 border-0 border-b border-white/30 bg-transparent text-[15px] text-white outline-none"
+          style={{ width: `${Math.max(draft.length, 1)}ch`, outline: 'none', boxShadow: 'none' }}
+          className="border-0 border-b border-white/40 bg-transparent px-0 text-[15px] text-white caret-white outline-none ring-0"
         />
-        <span>%</span>
+        {suffix ? <span>{suffix}</span> : null}
       </label>
     )
   }
   return (
-    <button type="button" onClick={() => { setDraft(String(value)); setEditing(true) }} className="inline-flex items-baseline gap-1 text-[15px] text-white">
+    <button
+      type="button"
+      data-testid={testId}
+      onClick={onOpen}
+      className="group inline-flex items-baseline gap-1 text-[15px] text-white"
+    >
       <span className="text-[13px] text-[#9a9a9a]">{label}</span>
-      {value}%
+      <span className="border-b border-transparent group-hover:border-white/50">{display}</span>
     </button>
   )
 }
