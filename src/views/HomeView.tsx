@@ -1,11 +1,19 @@
 import { useEffect, useState } from 'react'
 import { useGoals, type SyncStatus } from '../goals.tsx'
 import { SYNC_ATTENTION } from '../sync-once.ts'
+import {
+  featuredReason,
+  goalOrderLabel,
+  loadGoalOrder,
+  orderGoals,
+  saveGoalOrder,
+  type GoalOrder,
+} from '../goal-order.ts'
 import { goalCategories, type Nature, type Priority } from '../model.ts'
+import { FeaturedGoal } from '../components/FeaturedGoal.tsx'
 import { GoalCard } from '../components/GoalCard.tsx'
 import { GoalComposer } from '../components/GoalComposer.tsx'
 import { TextButton } from '../components/bits.tsx'
-import { groupBySource } from '../sources.ts'
 
 const PRIORITY_FILTERS: { id: Priority; label: string }[] = [
   { id: 'high', label: 'High' },
@@ -22,6 +30,8 @@ const NATURE_FILTERS: { id: Nature | 'unset'; label: string }[] = [
 
 export function GoalsView() {
   const { goals, syncStatus, syncMessage, syncSettings } = useGoals()
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const [order, setOrder] = useState<GoalOrder>(() => loadGoalOrder())
   const [category, setCategory] = useState<string | null>(null)
   const [priority, setPriority] = useState<Priority | null>(null)
   const [nature, setNature] = useState<Nature | 'unset' | null>(null)
@@ -36,7 +46,14 @@ export function GoalsView() {
     if ((nature === 'practical' || nature === 'abstract') && goal.nature !== nature) return false
     return true
   })
-  const sections = groupBySource(shown)
+  const ordered = orderGoals(shown, order)
+  const featured = ordered[0] ?? null
+  const rest = ordered.slice(1)
+  const activeLabels = [
+    category === null ? null : category || 'Uncategorized',
+    priority === null ? null : PRIORITY_FILTERS.find((item) => item.id === priority)?.label,
+    nature === null ? null : NATURE_FILTERS.find((item) => item.id === nature)?.label,
+  ].filter((label): label is string => Boolean(label))
 
   useEffect(() => {
     document.title = 'Goals · Path'
@@ -48,10 +65,56 @@ export function GoalsView() {
     setNature(null)
   }
 
+  function chooseOrder(next: GoalOrder) {
+    setOrder(next)
+    saveGoalOrder(next)
+  }
+
   return (
     <div data-testid="goals-view">
-      <h1 className="text-[1.75rem] font-medium tracking-[-0.03em]">Goals</h1>
-      <p className="mt-3 text-[15px] text-[#9a9a9a]">Category, priority, and nature. Combine any of them.</p>
+      <div className="flex items-center justify-between gap-4">
+        <h1 className="text-[1.75rem] font-medium tracking-[-0.03em]">Goals</h1>
+        {active.length > 0 ? (
+          <TextButton
+            type="button"
+            aria-expanded={filtersOpen}
+            aria-controls="goal-filters"
+            data-testid="goals-filter"
+            className="h-9 text-[13px] text-[#6f6f6f]"
+            onClick={() => setFiltersOpen((open) => !open)}
+          >
+            Filter
+          </TextButton>
+        ) : null}
+      </div>
+      {filtering ? (
+        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1" data-testid="active-filters">
+          {activeLabels.map((label, index) => (
+            <span key={`${label}-${index}`} className="text-[13px] text-[#9a9a9a]">
+              {label}
+            </span>
+          ))}
+          <button type="button" className="text-[13px] text-white hover:text-white/75" onClick={clearFilters}>
+            Clear
+          </button>
+        </div>
+      ) : null}
+      {active.length > 0 ? (
+        <div className="mt-3 flex items-center gap-4" role="group" aria-label="Order goals">
+          {(['recent', 'priority'] as const).map((id) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={order === id}
+              data-testid={`goal-order-${id}`}
+              className={order === id ? 'text-[13px] text-white' : 'text-[13px] text-[#6f6f6f] hover:text-white'}
+              onClick={() => chooseOrder(id)}
+            >
+              {goalOrderLabel(id)}
+            </button>
+          ))}
+        </div>
+      ) : null}
       {active.length === 0 ? (
         <div className="mt-12 max-w-sm">
           <p className="text-[1.25rem] text-white">{goals.length > 0 ? 'Nothing current' : 'No goals yet'}</p>
@@ -63,7 +126,7 @@ export function GoalsView() {
         </div>
       ) : (
         <>
-          <div className="mt-10 grid gap-6">
+          <div id="goal-filters" data-testid="goal-filters" className={filtersOpen ? 'mt-8 grid gap-6' : 'hidden'}>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2" role="group" aria-label="Category">
               <FilterChip selected={category === null} onClick={() => setCategory(null)}>
                 All
@@ -98,11 +161,6 @@ export function GoalsView() {
                   {item.label}
                 </FilterChip>
               ))}
-              {filtering ? (
-                <TextButton type="button" className="h-9" onClick={clearFilters}>
-                  Clear
-                </TextButton>
-              ) : null}
             </div>
           </div>
           {shown.length === 0 ? (
@@ -113,20 +171,18 @@ export function GoalsView() {
               </TextButton>
             </div>
           ) : (
-            <div className="mt-14 grid gap-20">
-              {sections.map((section) => (
-                <section key={section.section.id}>
-                  <h2 className="mb-8 text-[13px] text-[#6f6f6f]">{section.section.label}</h2>
-                  <ul className="grid gap-16">
-                    {section.items.map((goal) => (
-                      <li key={goal.id}>
-                        <GoalCard goal={goal} />
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              ))}
-            </div>
+            <>
+              {featured ? <FeaturedGoal goal={featured} reason={featuredReason(order)} /> : null}
+              {rest.length > 0 ? (
+                <ul className="mt-12 grid gap-16">
+                  {rest.map((goal) => (
+                    <li key={goal.id}>
+                      <GoalCard goal={goal} />
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </>
           )}
         </>
       )}

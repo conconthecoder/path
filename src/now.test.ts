@@ -1,15 +1,39 @@
 import { describe, expect, it } from 'vitest'
-import { emptyNow, pruneNow, type Goal, type NowBoard, type Step } from './model.ts'
-import { addToNow, isFocusable, listFocusable, promoteToPrimary, removeFromNow, swapNow } from './now.ts'
+import { emptyNow, pruneNow, type Goal, type NowBoard, type Step, type TodoItem } from './model.ts'
+import {
+  TODAY_PREVIEW,
+  addToNow,
+  completedToday,
+  isFocusable,
+  listFocusable,
+  nowHierarchy,
+  openTodoRoots,
+  promoteToPrimary,
+  removeFromNow,
+  swapNow,
+  type NowTreeNode,
+} from './now.ts'
 
 function step(partial: Partial<Step> & Pick<Step, 'id' | 'title'>): Step {
   return {
     status: 'not-started',
+    parentId: null,
+    blocksChildren: false,
     dependsOn: [],
     x: null,
     y: null,
     hours: null,
     source: 'app',
+    updatedAt: '2026-12-01T00:00:00.000Z',
+    updatedBy: 'app',
+    ...partial,
+  }
+}
+
+function todo(partial: Partial<TodoItem> & Pick<TodoItem, 'id' | 'title'>): TodoItem {
+  return {
+    done: false,
+    parentId: null,
     updatedAt: '2026-12-01T00:00:00.000Z',
     updatedBy: 'app',
     ...partial,
@@ -111,5 +135,154 @@ describe('Now slots', () => {
     expect(isFocusable(current, steps[1]!)).toBe(true)
     expect(isFocusable(current, steps[2]!)).toBe(false)
     expect(listFocusable([current, archived]).map((row) => row.step.id)).toEqual(['ready', 'doing'])
+  })
+})
+
+function titles(node: NowTreeNode): unknown {
+  return {
+    title: node.title,
+    current: node.current,
+    children: node.children.map(titles),
+  }
+}
+
+describe('Now hierarchy', () => {
+  it('nests a goal, then prerequisites, then the step', () => {
+    const steps = [
+      step({ id: 'c', title: 'Read' }),
+      step({ id: 'a', title: 'Outline', dependsOn: ['c'] }),
+      step({ id: 's', title: 'Draft', dependsOn: ['a'] }),
+    ]
+    const tree = nowHierarchy(goal({ id: 'g', title: 'Thesis', steps }), steps[2]!)
+    expect(titles(tree)).toEqual({
+      title: 'Thesis',
+      current: false,
+      children: [
+        {
+          title: 'Read',
+          current: false,
+          children: [
+            {
+              title: 'Outline',
+              current: false,
+              children: [{ title: 'Draft', current: true, children: [] }],
+            },
+          ],
+        },
+      ],
+    })
+  })
+
+  it('places several prerequisites beside each other, above the step', () => {
+    const steps = [
+      step({ id: 'b', title: 'Sources' }),
+      step({ id: 'c', title: 'Notes' }),
+      step({ id: 'a', title: 'Outline', dependsOn: ['b', 'c'] }),
+      step({ id: 's', title: 'Draft', dependsOn: ['a'] }),
+    ]
+    const tree = nowHierarchy(goal({ id: 'g', title: 'Thesis', steps }), steps[3]!)
+    expect(titles(tree)).toEqual({
+      title: 'Thesis',
+      current: false,
+      children: [
+        { title: 'Sources', current: false, children: [] },
+        { title: 'Notes', current: false, children: [] },
+        {
+          title: 'Outline',
+          current: false,
+          children: [{ title: 'Draft', current: true, children: [] }],
+        },
+      ],
+    })
+  })
+
+  it('indents sub-steps under the step they belong to', () => {
+    const steps = [
+      step({ id: 's', title: 'Draft' }),
+      step({ id: 'a', title: 'Opening', parentId: 's' }),
+      step({ id: 'b', title: 'Ending', parentId: 'a' }),
+    ]
+    const tree = nowHierarchy(goal({ id: 'g', title: 'Thesis', steps }), steps[0]!)
+    expect(titles(tree)).toEqual({
+      title: 'Thesis',
+      current: false,
+      children: [
+        {
+          title: 'Draft',
+          current: true,
+          children: [
+            {
+              title: 'Opening',
+              current: false,
+              children: [{ title: 'Ending', current: false, children: [] }],
+            },
+          ],
+        },
+      ],
+    })
+  })
+
+  it('shows only the goal and the step when nothing comes first', () => {
+    const only = step({ id: 's', title: 'Call' })
+    const tree = nowHierarchy(goal({ id: 'g', title: 'Clinic', steps: [only] }), only)
+    expect(titles(tree)).toEqual({
+      title: 'Clinic',
+      current: false,
+      children: [{ title: 'Call', current: true, children: [] }],
+    })
+  })
+
+  it('lifts unfinished children when a parent to-do is done', () => {
+    const items = [
+      todo({ id: 'a', title: 'A' }),
+      todo({ id: 'b', title: 'B', parentId: 'a' }),
+      todo({ id: 'c', title: 'C', done: true }),
+      todo({ id: 'd', title: 'D', parentId: 'c' }),
+    ]
+    expect(openTodoRoots(items).map((item) => item.id)).toEqual(['a', 'd'])
+    expect(TODAY_PREVIEW).toBe(3)
+  })
+
+  it('lists to-dos and steps finished on this local day', () => {
+    const now = new Date(2026, 11, 16, 15, 0, 0)
+    const today = now.toISOString()
+    const yesterday = new Date(2026, 11, 15, 15, 0, 0).toISOString()
+    const items = [
+      todo({ id: 'open', title: 'Open', updatedAt: today }),
+      todo({ id: 'done', title: 'Done', done: true, updatedAt: today }),
+      todo({ id: 'old', title: 'Old', done: true, updatedAt: yesterday }),
+    ]
+    const clinic = goal({
+      id: 'g',
+      title: 'Clinic',
+      steps: [
+        step({ id: 's', title: 'Call', status: 'done', updatedAt: today }),
+        step({ id: 't', title: 'Wait', status: 'done', updatedAt: yesterday }),
+        step({ id: 'u', title: 'Later', updatedAt: today }),
+      ],
+    })
+    expect(completedToday([clinic], items, now)).toEqual([
+      { id: 'done', title: 'Done', kind: 'todo', detail: null },
+      { id: 's', title: 'Call', kind: 'step', detail: 'Clinic' },
+    ])
+  })
+
+  it('ignores missing prerequisites and does not loop on a cycle', () => {
+    const steps = [
+      step({ id: 'a', title: 'A', dependsOn: ['b', 'missing'] }),
+      step({ id: 'b', title: 'B', dependsOn: ['a'] }),
+    ]
+    const tree = nowHierarchy(goal({ id: 'g', title: 'Loop', steps }), steps[0]!)
+    expect(titles(tree)).toEqual({
+      title: 'Loop',
+      current: false,
+      children: [
+        {
+          title: 'B',
+          current: false,
+          children: [{ title: 'A', current: true, children: [] }],
+        },
+      ],
+    })
   })
 })

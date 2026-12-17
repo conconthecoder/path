@@ -22,7 +22,7 @@ Deployment protection on the Path project is off, so this host answers with JSON
 
 | Token | Where it shows in Path |
 | --- | --- |
-| `app` | Mine |
+| `app` | No label. These are the goals created in Path. |
 | `mark` | Mark |
 | `exec` | Exec function |
 | `agent:t3` | Agents, tagged T3 |
@@ -105,6 +105,8 @@ Step:
   "id": "step-id",
   "title": "Call the clinic",
   "status": "not-started",
+  "parentId": null,
+  "blocksChildren": false,
   "dependsOn": [],
   "x": null,
   "y": null,
@@ -128,7 +130,7 @@ curl -sS "$PATH_API_URL/api/state" \
   -H "Authorization: Bearer $PATH_API_TOKEN"
 ```
 
-Returns `{ app, version, revision, updatedAt, goals, now, tombstones, activity }`. `version` is `3`. Versions `1` and `2` still load. Goals missing `category` or `priority` become `""` and `"none"`. A missing `nature` stays unset (`null`). A missing `now` board is empty: one primary slot (`null`) and no secondary step ids.
+Returns `{ app, version, revision, updatedAt, goals, now, days, tombstones, activity }`. `version` is `3`. Versions `1` and `2` still load. Goals missing `category` or `priority` become `""` and `"none"`. A missing `nature` stays unset (`null`). A missing `now` board is empty: one primary slot (`null`) and no secondary step ids. `days` is the daily to-do list, one entry per local date (`YYYY-MM-DD`). Each item has `id`, `title`, `done`, `parentId` (`null` for a top-level item), `updatedAt`, and `updatedBy`. A missing `days` is an empty list. Old backups still load.
 
 `now` is the focused board:
 
@@ -198,7 +200,7 @@ curl -sS -X POST "$PATH_API_URL/api/steps" \
   -d '{"goalId":"GOAL_ID","title":"Call the clinic","source":"agent:t3"}'
 ```
 
-Optional fields: `id`, `status`, `dependsOn` (array of step ids on that goal), `hours`, `x`, `y`. A dependency that loops, or points at a missing step, is `400`.
+Optional fields: `id`, `status`, `parentId` (another step on the same goal, or `null`), `blocksChildren` (when true, that step’s unfinished dependencies also block its sub-steps; omitted means false), `dependsOn` (array of step ids on that goal, including sub-steps), `hours`, `x`, `y`. A dependency that loops, points at a missing step, or points inside the same branch, is `400`. A missing `parentId` on older data means a top-level step.
 
 ### Set a step status
 
@@ -294,7 +296,7 @@ The file is the hub document from `GET /api/state`:
 }
 ```
 
-`version` is `3`, the same backup version the app already writes. Versions `1` and `2` still load. `revision` is the hub revision the file was written from. `updatedAt` is the hub time. Goals, the `now` board, and steps use the shapes above. A file that omits `now` does not clear a newer board already on this device.
+`version` is `3`, the same backup version the app already writes. Versions `1` and `2` still load. `revision` is the hub revision the file was written from. `updatedAt` is the hub time. Goals, the `now` board, `days`, and steps use the shapes above. A file that omits `now` does not clear a newer board already on this device. A file that omits `days` has no daily to-do list.
 
 In Chrome or Edge, including a Chrome app in the Dock, open Sync and choose **Link local file** (or **Choose existing**). The suggested name is `path.json`. The browser stores the file handle in this profile. Path writes the file about half a second after a change. When the window opens or comes back to the front, Path reads it. A higher `revision`, or the same revision with a later `updatedAt`, replaces this browser’s copy and is pushed to the hub. Invalid JSON is left untouched, and Path shows a short notice. If the browser asks again, use **Reconnect file**. Safari cannot link a file this way.
 

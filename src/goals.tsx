@@ -13,6 +13,8 @@ import {
   arrangeGoalSteps,
   deleteGoal as removeGoal,
   deleteStep as removeStep,
+  replaceGoalSteps,
+  deleteTodo,
   emptyHub,
   importGoals,
   placeGoalSteps,
@@ -21,6 +23,7 @@ import {
   setNowBoard,
   upsertGoal,
   upsertStep,
+  upsertTodo,
   type Activity,
   type HubState,
 } from './hub.ts'
@@ -36,7 +39,9 @@ import {
   withoutDependency,
   type Goal,
   type NowBoard,
+  type Step,
   type StepStatus,
+  type TodoDay,
 } from './model.ts'
 import { Recovery } from './components/Recovery.tsx'
 import {
@@ -67,6 +72,7 @@ export type SyncStatus = 'local' | 'syncing' | 'synced' | 'offline' | 'error'
 type Local = {
   goals: Goal[]
   now: NowBoard
+  days: TodoDay[]
   revision: number
   tombstones: SyncMeta['tombstones']
   activity: Activity[]
@@ -76,6 +82,7 @@ type Local = {
 type Store = {
   goals: Goal[]
   now: NowBoard
+  days: TodoDay[]
   activity: Activity[]
   saveMessage: string | null
   syncStatus: SyncStatus
@@ -91,22 +98,31 @@ type Store = {
   linkExistingFile: () => Promise<void>
   reconnectFile: () => Promise<void>
   forgetFile: () => Promise<void>
-  addGoal: (input: { title: string; why: string; targetDate: string | null }) => Goal
+  addGoal: (input: { title: string; why: string; targetDate: string | null; category?: string }) => Goal
   updateGoal: (
     id: string,
     patch: Partial<Pick<Goal, 'title' | 'why' | 'targetDate' | 'archived' | 'category' | 'priority' | 'nature'>>,
   ) => void
   setNow: (board: NowBoard) => void
   deleteGoal: (id: string) => void
-  addStep: (goalId: string, title: string) => void
-  updateStep: (goalId: string, stepId: string, patch: Partial<{ title: string; status: StepStatus; hours: number | null }>) => void
+  addStep: (goalId: string, title: string, parentId?: string | null) => void
+  updateStep: (
+    goalId: string,
+    stepId: string,
+    patch: Partial<{ title: string; status: StepStatus; hours: number | null; blocksChildren: boolean }>,
+  ) => void
+  nestStep: (goalId: string, stepId: string, parentId: string | null) => void
   linkSteps: (goalId: string, dependentId: string, prerequisiteId: string) => void
   unlinkSteps: (goalId: string, dependentId: string, prerequisiteId: string) => void
   placeSteps: (goalId: string, updates: ReadonlyMap<string, { x: number; y: number }>) => void
   arrangeSteps: (goalId: string) => void
   deleteStep: (goalId: string, stepId: string) => void
+  restoreSteps: (goalId: string, steps: readonly Step[]) => void
   moveStep: (goalId: string, from: number, to: number) => void
-  replaceGoals: (goals: Goal[], board?: NowBoard) => void
+  replaceGoals: (goals: Goal[], board?: NowBoard, days?: TodoDay[]) => void
+  addTodo: (title: string, parentId?: string | null) => void
+  toggleTodo: (id: string, done: boolean) => void
+  removeTodo: (id: string) => void
 }
 
 const GoalsContext = createContext<Store | null>(null)
@@ -121,10 +137,11 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
   const [initial] = useState(loadState)
   const [local, setLocal] = useState<Local>(() =>
     initial.kind === 'corrupt'
-      ? { goals: [], now: emptyNow(), revision: 0, tombstones: [], activity: [], base: null }
+      ? { goals: [], now: emptyNow(), days: [], revision: 0, tombstones: [], activity: [], base: null }
       : {
           goals: initial.goals,
           now: initial.now,
+          days: initial.days,
           revision: initial.meta.revision,
           tombstones: initial.meta.tombstones,
           activity: initial.meta.activity,
@@ -169,7 +186,7 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
     } catch {
       // If storage is blocked, continue in memory.
     }
-    const cleared: Local = { goals: [], now: emptyNow(), revision: 0, tombstones: [], activity: [], base: null }
+    const cleared: Local = { goals: [], now: emptyNow(), days: [], revision: 0, tombstones: [], activity: [], base: null }
     origin.current = 'load'
     localRef.current = cleared
     setCorrupt(null)
@@ -192,6 +209,7 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
     const stored: Local = {
       goals: next.goals,
       now: next.now,
+      days: next.days,
       revision: current.revision,
       tombstones: next.tombstones,
       activity: next.activity,
@@ -212,6 +230,7 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
     const stored: Local = {
       goals: state.goals,
       now: state.now,
+      days: state.days,
       revision: state.revision,
       tombstones: state.tombstones,
       activity: state.activity,
@@ -352,6 +371,7 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
         decision.state.now.updatedAt > current.now.updatedAt ? decision.state.now : current.now,
         decision.state.goals,
       ),
+      days: decision.state.days,
       revision: current.revision,
       tombstones: decision.state.tombstones,
       activity: decision.state.activity,
@@ -411,12 +431,17 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
       skipSave.current = false
       return
     }
-    const result = persistCache(local.goals, local.now, {
-      revision: local.revision,
-      tombstones: local.tombstones,
-      activity: local.activity,
-      base: local.base,
-    })
+    const result = persistCache(
+      local.goals,
+      local.now,
+      {
+        revision: local.revision,
+        tombstones: local.tombstones,
+        activity: local.activity,
+        base: local.base,
+      },
+      local.days,
+    )
     setSaveMessage(result.ok ? null : result.message)
     if (origin.current === 'user') {
       origin.current = 'load'
@@ -594,7 +619,7 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const addGoal = useCallback(
-    (input: { title: string; why: string; targetDate: string | null }) => {
+    (input: { title: string; why: string; targetDate: string | null; category?: string }) => {
       assertGoalCapacity(localRef.current.goals.length)
       const draft = { id: crypto.randomUUID(), ...input, source: 'app' }
       commit((state) => upsertGoal(state, draft, 'app'), true)
@@ -627,16 +652,24 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
   )
 
   const addStep = useCallback(
-    (goalId: string, title: string) => {
+    (goalId: string, title: string, parentId?: string | null) => {
       const goal = localRef.current.goals.find((item) => item.id === goalId)
       if (!goal) return
       assertStepCapacity(goal.steps.length)
-      const step = placeNewStep(goal.steps, createStep(title, 'app'))
+      const step = placeNewStep(goal.steps, { ...createStep(title, 'app'), parentId: parentId ?? null })
       commit(
         (state) =>
           upsertStep(
             state,
-            { goalId, id: step.id, title: step.title, x: step.x, y: step.y, source: 'app' },
+            {
+              goalId,
+              id: step.id,
+              title: step.title,
+              parentId: step.parentId,
+              x: step.x,
+              y: step.y,
+              source: 'app',
+            },
             'app',
             new Date(step.updatedAt),
           ),
@@ -646,15 +679,34 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
     [commit],
   )
 
+  const nestStep = useCallback(
+    (goalId: string, stepId: string, parentId: string | null) => {
+      commit((state) => upsertStep(state, { goalId, id: stepId, parentId }, 'app'), false)
+    },
+    [commit],
+  )
+
   const updateStep = useCallback(
-    (goalId: string, stepId: string, patch: Partial<{ title: string; status: StepStatus; hours: number | null }>) => {
-      const input: { goalId: string; id: string; title?: string; status?: StepStatus; hours?: number | null } = {
+    (
+      goalId: string,
+      stepId: string,
+      patch: Partial<{ title: string; status: StepStatus; hours: number | null; blocksChildren: boolean }>,
+    ) => {
+      const input: {
+        goalId: string
+        id: string
+        title?: string
+        status?: StepStatus
+        hours?: number | null
+        blocksChildren?: boolean
+      } = {
         goalId,
         id: stepId,
       }
       if (patch.title !== undefined) input.title = patch.title
       if (patch.status !== undefined) input.status = patch.status
       if (patch.hours !== undefined) input.hours = cleanHours(patch.hours)
+      if (patch.blocksChildren !== undefined) input.blocksChildren = patch.blocksChildren
       commit((state) => upsertStep(state, input, 'app'), false)
     },
     [commit],
@@ -725,6 +777,13 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
     [commit],
   )
 
+  const restoreSteps = useCallback(
+    (goalId: string, steps: readonly Step[]) => {
+      commit((state) => replaceGoalSteps(state, goalId, steps, 'app'), false)
+    },
+    [commit],
+  )
+
   const moveStep = useCallback(
     (goalId: string, from: number, to: number) => {
       commit((state) => reorderGoalSteps(state, goalId, from, to, 'app'), false)
@@ -733,8 +792,29 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
   )
 
   const replaceGoals = useCallback(
-    (next: Goal[], board?: NowBoard) => {
-      commit((state) => importGoals(state, next, 'app', new Date(), board), false)
+    (next: Goal[], board?: NowBoard, days?: TodoDay[]) => {
+      commit((state) => importGoals(state, next, 'app', new Date(), board, days), false)
+    },
+    [commit],
+  )
+
+  const addTodo = useCallback(
+    (title: string, parentId?: string | null) => {
+      commit((state) => upsertTodo(state, { title, parentId: parentId ?? null }, 'app'), true)
+    },
+    [commit],
+  )
+
+  const toggleTodo = useCallback(
+    (id: string, done: boolean) => {
+      commit((state) => upsertTodo(state, { id, done }, 'app'), false)
+    },
+    [commit],
+  )
+
+  const removeTodo = useCallback(
+    (id: string) => {
+      commit((state) => deleteTodo(state, id, 'app'), false)
     },
     [commit],
   )
@@ -743,6 +823,7 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
     () => ({
       goals: local.goals,
       now: local.now,
+      days: local.days,
       activity: local.activity,
       saveMessage,
       syncStatus: !desktopReady ? 'syncing' : settings.token ? syncStatus : 'local',
@@ -764,17 +845,23 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
       deleteGoal,
       addStep,
       updateStep,
+      nestStep,
       linkSteps,
       unlinkSteps,
       placeSteps,
       arrangeSteps,
       deleteStep,
+      restoreSteps,
       moveStep,
       replaceGoals,
+      addTodo,
+      toggleTodo,
+      removeTodo,
     }),
     [
       local.goals,
       local.now,
+      local.days,
       local.activity,
       saveMessage,
       desktopReady,
@@ -797,13 +884,18 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
       deleteGoal,
       addStep,
       updateStep,
+      nestStep,
       linkSteps,
       unlinkSteps,
       placeSteps,
       arrangeSteps,
       deleteStep,
+      restoreSteps,
       moveStep,
       replaceGoals,
+      addTodo,
+      toggleTodo,
+      removeTodo,
     ],
   )
 
@@ -819,6 +911,7 @@ function toHub(local: Local): HubState {
     updatedAt: local.activity.at(-1)?.at ?? new Date(0).toISOString(),
     goals: local.goals,
     now: local.now,
+    days: local.days,
     tombstones: local.tombstones,
     activity: local.activity,
   }
@@ -842,6 +935,7 @@ function snapshotFrom(local: Local): HubState {
     updatedAt: stamp.updatedAt,
     goals: local.goals,
     now: local.now,
+    days: local.days,
     tombstones: local.tombstones,
     activity: local.activity,
   }

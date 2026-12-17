@@ -21,7 +21,10 @@ export function RouterProvider({ children }: { children: ReactNode }) {
   const [route, setRoute] = useState<Route>(routeFromLocation)
 
   useEffect(() => {
-    const apply = () => setRoute(routeFromLocation())
+    const apply = () => {
+      setRoute(routeFromLocation())
+      window.scrollTo(0, 0)
+    }
     window.addEventListener('hashchange', apply)
     window.addEventListener('popstate', apply)
     return () => {

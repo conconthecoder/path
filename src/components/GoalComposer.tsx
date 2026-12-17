@@ -6,7 +6,19 @@ import { hrefFor } from '../routes.ts'
 import { useRoute } from '../router.tsx'
 import { Field, QuietInput, SolidButton, TextButton } from './bits.tsx'
 
-export function GoalComposer() {
+export function GoalComposer({
+  label = 'New goal',
+  testId = 'new-goal',
+  quiet = false,
+  stay = false,
+  className = 'mt-16',
+}: {
+  label?: string
+  testId?: string
+  quiet?: boolean
+  stay?: boolean
+  className?: string
+}) {
   const { addGoal } = useGoals()
   const { navigate } = useRoute()
   const [open, setOpen] = useState(false)
@@ -56,9 +68,11 @@ export function GoalComposer() {
     if (!title.trim()) return
     try {
       const goal = addGoal({ title, why, targetDate: targetDate || null })
-      markFocusStep(goal.id)
       reset()
-      navigate(hrefFor({ name: 'goal', id: goal.id }))
+      if (!stay) {
+        markFocusStep(goal.id)
+        navigate(hrefFor({ name: 'goal', id: goal.id }))
+      }
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Could not add that goal.')
     }
@@ -66,16 +80,21 @@ export function GoalComposer() {
 
   if (!open) {
     return (
-      <div className="mt-16">
-        <TextButton type="button" onClick={() => setOpen(true)} data-testid="new-goal" className="text-white">
-          New goal
+      <div className={className}>
+        <TextButton
+          type="button"
+          onClick={() => setOpen(true)}
+          data-testid={testId}
+          className={quiet ? 'text-[#6f6f6f]' : 'text-white'}
+        >
+          {label}
         </TextButton>
       </div>
     )
   }
 
   return (
-    <form onSubmit={submit} className="mt-16 grid gap-8" data-testid="goal-form">
+    <form onSubmit={submit} className={`${className} grid gap-8`} data-testid="goal-form">
       <Field label="Goal" htmlFor={titleId}>
         <QuietInput
           id={titleId}

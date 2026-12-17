@@ -1,14 +1,16 @@
 import { useEffect, useId, useState, type FormEvent } from 'react'
 import { Field, QuietInput, SolidButton, TextButton } from '../components/bits.tsx'
+import { useBackup } from '../components/Shell.tsx'
 import { DESKTOP_SHORTCUT, MAC_APP_RELEASE_URL, useDesktopHint } from '../desktop-app.ts'
 import { useGoals, type FileLink } from '../goals.tsx'
 import { SYNC_ATTENTION } from '../sync-once.ts'
 import { localFileSupported } from '../local-file.ts'
-import { Link } from '../router.tsx'
-import { hrefFor } from '../routes.ts'
+import type { SettingsSection } from '../routes.ts'
 import { setupLink } from '../setup-link.ts'
+import { ActivitySection } from './ActivityView.tsx'
+import { ArchiveSection } from './ArchiveView.tsx'
 
-export function SettingsView() {
+export function SettingsView({ section }: { section: SettingsSection | null }) {
   const {
     syncSettings,
     syncFromMac,
@@ -32,10 +34,26 @@ export function SettingsView() {
   const desktopHint = useDesktopHint()
   const fileAccess = localFileSupported()
   const setup = syncSettings.token ? setupLink(window.location.origin, syncSettings.token) : ''
+  const { exportNow, openImport } = useBackup()
 
   useEffect(() => {
-    document.title = 'Sync · Path'
-  }, [])
+    const label =
+      section === 'archive'
+        ? 'Archive'
+        : section === 'activity'
+          ? 'Activity'
+          : section === 'export'
+            ? 'Export'
+            : section === 'import'
+              ? 'Import'
+              : 'Settings'
+    document.title = `${label} · Path`
+  }, [section])
+
+  useEffect(() => {
+    if (!section) return
+    document.getElementById(`settings-${section}`)?.scrollIntoView({ block: 'start' })
+  }, [section])
 
   function submit(event: FormEvent) {
     event.preventDefault()
@@ -44,11 +62,8 @@ export function SettingsView() {
   }
 
   return (
-    <div>
-      <Link href={hrefFor({ name: 'home' })} className="text-[14px] text-[#9a9a9a] hover:text-white">
-        All goals
-      </Link>
-      <h1 className="mt-8 text-[1.75rem] font-medium tracking-[-0.03em]">Sync</h1>
+    <div data-testid="settings-view">
+      <h1 className="text-[1.75rem] font-medium tracking-[-0.03em]">Settings</h1>
       {syncFromMac ? (
         <p className="mt-3 max-w-sm text-[15px] leading-relaxed text-[#9a9a9a]">
           Sync is on from ~/.config/path/token on this Mac. Remove that file to paste a token instead.
@@ -148,6 +163,26 @@ export function SettingsView() {
           </a>
         </p>
       ) : null}
+      <ArchiveSection />
+      <ActivitySection />
+      <section id="settings-export" className="mt-20 scroll-mt-8">
+        <h2 className="text-[1.35rem] font-medium tracking-[-0.03em]">Export</h2>
+        <p className="mt-3 max-w-sm text-[15px] leading-relaxed text-[#9a9a9a]">
+          Download a backup of the goals on this device.
+        </p>
+        <TextButton type="button" onClick={exportNow}>
+          Export
+        </TextButton>
+      </section>
+      <section id="settings-import" className="mt-20 scroll-mt-8">
+        <h2 className="text-[1.35rem] font-medium tracking-[-0.03em]">Import</h2>
+        <p className="mt-3 max-w-sm text-[15px] leading-relaxed text-[#9a9a9a]">
+          Replace the goals on this device with a backup file.
+        </p>
+        <TextButton type="button" onClick={openImport}>
+          Import
+        </TextButton>
+      </section>
     </div>
   )
 }

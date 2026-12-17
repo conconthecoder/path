@@ -1,28 +1,35 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { markExported } from '../backup-reminder.ts'
-import { DESKTOP_SHORTCUT, useDesktopHint } from '../desktop-app.ts'
-import { readBackup, type Goal, type NowBoard } from '../model.ts'
+import { readBackup, type PathDocument } from '../model.ts'
 import { downloadBackup } from '../storage.ts'
-import { useGoals, type SyncStatus } from '../goals.tsx'
-import { SYNC_ATTENTION, formatSyncTime, type SyncProblem } from '../sync-once.ts'
+import { useGoals } from '../goals.tsx'
 import { hrefFor } from '../routes.ts'
-import { Link, useRoute } from '../router.tsx'
-import { PrimaryNav, SecondaryNav } from './PrimaryNav.tsx'
-import { TextButton } from './bits.tsx'
-import { Mark } from './Mark.tsx'
+import { useRoute } from '../router.tsx'
 import { ConfirmDialog } from './ConfirmDialog.tsx'
 import { ExportReminder, InstallHint } from './DeviceHints.tsx'
+import { ModeMenu } from './ModeMenu.tsx'
+
+type BackupActions = {
+  exportNow: () => void
+  openImport: () => void
+}
+
+const BackupContext = createContext<BackupActions | null>(null)
+
+export function useBackup(): BackupActions {
+  const value = useContext(BackupContext)
+  if (!value) throw new Error('useBackup must be used within Shell')
+  return value
+}
 
 export function Shell({ children }: { children: ReactNode }) {
-  const { goals, now, replaceGoals, saveMessage, syncStatus, syncProblem, retrySync, fileLink, fileNotice, reconnectFile } =
-    useGoals()
-  const { route, navigate } = useRoute()
+  const { goals, now, days, replaceGoals, saveMessage, fileLink, fileNotice, reconnectFile } = useGoals()
+  const { navigate } = useRoute()
   const fileRef = useRef<HTMLInputElement>(null)
-  const [pending, setPending] = useState<{ goals: Goal[]; now: NowBoard } | null>(null)
+  const [pending, setPending] = useState<PathDocument | null>(null)
   const [importError, setImportError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [exportRevision, setExportRevision] = useState(0)
-  const desktopHint = useDesktopHint()
 
   useEffect(() => {
     if (!notice) return
@@ -31,7 +38,7 @@ export function Shell({ children }: { children: ReactNode }) {
   }, [notice])
 
   function exportNow() {
-    downloadBackup(goals, now)
+    downloadBackup(goals, now, days)
     try {
       markExported(localStorage, Date.now())
     } catch {
@@ -40,10 +47,10 @@ export function Shell({ children }: { children: ReactNode }) {
     setExportRevision((value) => value + 1)
   }
 
-  function finishImport(incoming: Goal[], board: NowBoard) {
-    replaceGoals(incoming, board)
+  function finishImport(incoming: PathDocument) {
+    replaceGoals(incoming.goals, incoming.now, incoming.days)
     setPending(null)
-    setNotice(`Imported ${goalCount(incoming.length)}.`)
+    setNotice(`Imported ${goalCount(incoming.goals.length)}.`)
     navigate(hrefFor({ name: 'goals' }))
   }
 
@@ -53,7 +60,7 @@ export function Shell({ children }: { children: ReactNode }) {
       .then((text) => {
         try {
           const incoming = readBackup(text)
-          if (goals.length === 0) finishImport(incoming.goals, incoming.now)
+          if (goals.length === 0) finishImport(incoming)
           else setPending(incoming)
         } catch (error) {
           setImportError(error instanceof Error ? error.message : 'That file could not be read.')
@@ -63,35 +70,13 @@ export function Shell({ children }: { children: ReactNode }) {
   }
 
   return (
-    <>
+    <BackupContext.Provider value={{ exportNow, openImport: () => fileRef.current?.click() }}>
       <a className="skip" href="#content">
         Skip to content
       </a>
-      <div className={route.name === 'graph' ? 'shell shell-wide' : 'shell'}>
-        <header className="mb-10 flex items-start justify-between gap-6">
-          <div className="min-w-0">
-            <Link
-              href={hrefFor({ name: 'now' })}
-              className="inline-flex items-center gap-2 text-[15px] font-medium tracking-[-0.02em] text-white"
-            >
-              <Mark className="size-[26px]" />
-              Path
-            </Link>
-            <div className="mt-2 flex flex-wrap items-center gap-3">
-              <SyncIndicator status={syncStatus} problem={syncProblem} onRetry={retrySync} />
-              {desktopHint === 'shortcut' ? (
-                <span className="text-[12px] leading-none text-[#6f6f6f]">{DESKTOP_SHORTCUT}</span>
-              ) : null}
-            </div>
-          </div>
-          <div className="flex items-center gap-5">
-            <TextButton type="button" onClick={exportNow}>
-              Export
-            </TextButton>
-            <TextButton type="button" onClick={() => fileRef.current?.click()}>
-              Import
-            </TextButton>
-          </div>
+      <div className="shell">
+        <header className="mb-12">
+          <ModeMenu />
         </header>
         {fileLink && fileLink.permission !== 'granted' ? (
           <p className="mb-8 text-[13px] leading-relaxed text-[#9a9a9a]">
@@ -106,10 +91,6 @@ export function Shell({ children }: { children: ReactNode }) {
             {fileNotice}
           </p>
         ) : null}
-        <div className="mb-12 flex flex-wrap items-end justify-between gap-x-8 gap-y-5">
-          <PrimaryNav />
-          <SecondaryNav />
-        </div>
         <input
           ref={fileRef}
           type="file"
@@ -152,7 +133,7 @@ export function Shell({ children }: { children: ReactNode }) {
           if (!open) setPending(null)
         }}
         onConfirm={() => {
-          if (pending) finishImport(pending.goals, pending.now)
+          if (pending) finishImport(pending)
         }}
       />
       <ConfirmDialog
@@ -166,71 +147,10 @@ export function Shell({ children }: { children: ReactNode }) {
         }}
         onConfirm={() => setImportError(null)}
       />
-    </>
+    </BackupContext.Provider>
   )
 }
 
 function goalCount(count: number): string {
   return `${count} ${count === 1 ? 'goal' : 'goals'}`
-}
-
-function SyncIndicator({
-  status,
-  problem,
-  onRetry,
-}: {
-  status: SyncStatus
-  problem: SyncProblem | null
-  onRetry: () => void
-}) {
-  const [open, setOpen] = useState(false)
-  if (status === 'error') {
-    const code = problem?.status == null ? 'network' : String(problem.status)
-    return (
-      <span role="status" aria-live="polite" className="inline-flex flex-col items-start gap-2">
-        <button
-          type="button"
-          className="inline-flex items-center gap-1.5 text-left text-[12px] leading-none text-[#6f6f6f] hover:text-white"
-          aria-expanded={open}
-          onClick={() => setOpen((value) => !value)}
-        >
-          <span aria-hidden className="size-1.5 rounded-full bg-[#3a3a3a]" />
-          {SYNC_ATTENTION}
-        </button>
-        {open ? (
-          <span className="grid gap-2 pl-3 text-[12px] leading-relaxed text-[#9a9a9a]">
-            <span>
-              {code}
-              {problem ? ` · ${formatSyncTime(problem.at)} · ${problem.reason}` : ''}
-            </span>
-            <button type="button" className="w-fit text-[12px] text-white hover:text-white/75" onClick={onRetry}>
-              Try again
-            </button>
-          </span>
-        ) : null}
-      </span>
-    )
-  }
-  const label =
-    status === 'synced'
-      ? 'Synced'
-      : status === 'syncing'
-        ? 'Syncing'
-        : status === 'offline'
-          ? 'Offline'
-          : 'Not connected'
-  const dot =
-    status === 'synced'
-      ? 'bg-white'
-      : status === 'syncing'
-        ? 'animate-pulse bg-white/80'
-        : status === 'local'
-          ? 'border border-[#6f6f6f]'
-          : 'bg-[#3a3a3a]'
-  return (
-    <span role="status" aria-live="polite" className="inline-flex items-center gap-1.5 text-[12px] leading-none text-[#6f6f6f]">
-      <span aria-hidden className={`size-1.5 rounded-full ${dot}`} />
-      {label}
-    </span>
-  )
 }

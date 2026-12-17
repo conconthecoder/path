@@ -1,17 +1,17 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { effectiveStatus, formatTarget, goalCategories, LIMITS, NATURES, nextStep, PRIORITIES, progressOf, type Nature, type Priority } from '../model.ts'
+import { effectiveStatus, formatTarget, goalCategories, LIMITS, NATURES, nextStep, PRIORITIES, progressOf, type Nature, type Priority, type Step } from '../model.ts'
 import { useGoals } from '../goals.tsx'
 import { clearFocusStep, peekFocusStep } from '../focus.ts'
 import { hrefFor } from '../routes.ts'
 import { Link, useRoute } from '../router.tsx'
 import { Check, Field, Progress, QuietInput, SourceTag, TextButton } from '../components/bits.tsx'
+import { sourceTag } from '../sources.ts'
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx'
 import { GoalGraph } from '../components/GoalGraph.tsx'
-import { LineField } from '../components/LineField.tsx'
-import { StepList } from '../components/StepList.tsx'
+import { StepList, StepOutline } from '../components/StepList.tsx'
 
 export function GoalView({ id, graph = false }: { id: string; graph?: boolean }) {
-  const { goals, updateGoal, updateStep, deleteGoal, addStep } = useGoals()
+  const { goals, updateGoal, updateStep, deleteGoal, addStep, restoreSteps } = useGoals()
   const categories = goalCategories(goals)
   const { navigate } = useRoute()
   const goal = goals.find((item) => item.id === id)
@@ -19,25 +19,42 @@ export function GoalView({ id, graph = false }: { id: string; graph?: boolean })
   const [confirming, setConfirming] = useState(false)
   const [draft, setDraft] = useState('')
   const [addError, setAddError] = useState<string | null>(null)
+  const [editingDetails, setEditingDetails] = useState(false)
+  const [editingSteps, setEditingSteps] = useState(false)
+  const [stepSnapshot, setStepSnapshot] = useState<Step[] | null>(null)
+  const openedFor = useRef<string | null>(null)
+  const [showDeps, setShowDeps] = useState(false)
+  const [detailError, setDetailError] = useState<string | null>(null)
+  const [detail, setDetail] = useState<{
+    title: string
+    why: string
+    targetDate: string
+    category: string
+    priority: Priority
+    nature: Nature | null
+  } | null>(null)
 
   useEffect(() => {
     document.title = goal ? `${goal.title} · Path` : 'Path'
   }, [goal])
 
   useEffect(() => {
-    if (!peekFocusStep(id)) return
-    addRef.current?.focus()
-    const timeout = window.setTimeout(() => clearFocusStep(id), 600)
+    if (!goal || openedFor.current === id || !peekFocusStep(id)) return
+    openedFor.current = id
+    clearFocusStep(id)
+    setStepSnapshot(goal.steps.map((step) => ({ ...step, dependsOn: [...step.dependsOn] })))
+    setEditingSteps(true)
+    const timeout = window.setTimeout(() => addRef.current?.focus(), 60)
     return () => window.clearTimeout(timeout)
-  }, [id])
+  }, [id, goal])
 
   if (!goal) {
     return (
       <div>
         <h1 className="text-[1.75rem] font-medium tracking-[-0.03em]">This goal is gone</h1>
         <p className="mt-4 text-[15px] text-[#9a9a9a]">It isn’t on this device anymore.</p>
-        <Link href={hrefFor({ name: 'home' })} className="mt-8 inline-block text-[15px] text-white">
-          All goals
+        <Link href={hrefFor({ name: 'home' })} className="mt-6 inline-block text-[15px] text-white">
+          ← All goals
         </Link>
       </div>
     )
@@ -48,6 +65,29 @@ export function GoalView({ id, graph = false }: { id: string; graph?: boolean })
   const upcomingStatus = upcoming ? effectiveStatus(upcoming, goal.steps) : null
   const waiting = !upcoming && goal.steps.some((step) => step.status !== 'done')
   const target = goal.targetDate ? formatTarget(goal.targetDate) : null
+  const tags = [
+    goal.category.trim(),
+    goal.priority === 'none' ? '' : priorityLabel(goal.priority),
+    goal.nature ? natureLabel(goal.nature) : '',
+    target ? `${target.date} · ${target.relative}` : '',
+  ].filter((item) => item.length > 0)
+
+  function beginSteps() {
+    if (!goal || editingDetails) return
+    setStepSnapshot(goal.steps.map((step) => ({ ...step, dependsOn: [...step.dependsOn] })))
+    setEditingSteps(true)
+  }
+
+  function finishSteps() {
+    setEditingSteps(false)
+    setStepSnapshot(null)
+  }
+
+  function cancelSteps() {
+    if (goal && stepSnapshot) restoreSteps(goal.id, stepSnapshot)
+    setEditingSteps(false)
+    setStepSnapshot(null)
+  }
 
   function add(event: FormEvent) {
     event.preventDefault()
@@ -66,118 +106,182 @@ export function GoalView({ id, graph = false }: { id: string; graph?: boolean })
   return (
     <div>
       <Link href={hrefFor({ name: 'home' })} className="text-[14px] text-[#9a9a9a] hover:text-white">
-        All goals
+        ← All goals
       </Link>
-      {goal.archived ? <p className="mt-8 text-[13px] text-[#9a9a9a]">Archived</p> : null}
-      <p className={goal.archived ? 'mt-2' : 'mt-8'}>
-        <SourceTag source={goal.source} />
-      </p>
-      <h1 className="mt-3">
-        <LineField
-          value={goal.title}
-          label="Goal name"
-          maxLength={LIMITS.title}
-          onCommit={(title) => updateGoal(goal.id, { title })}
-          className="h-auto border-transparent py-1 text-[1.75rem] font-medium tracking-[-0.03em] focus-visible:border-white sm:text-[2rem] md:text-[2rem]"
-        />
-      </h1>
       <div className="mt-3">
-        <LineField
-          value={goal.why}
-          label="Why this matters"
-          allowEmpty
-          placeholder="Why this matters"
-          maxLength={LIMITS.why}
-          onCommit={(why) => updateGoal(goal.id, { why })}
-          className="border-transparent text-[16px] text-[#9a9a9a] focus-visible:border-white/40 md:text-[16px]"
-        />
+        <Progress done={progress.done} total={progress.total} />
       </div>
-      <div className="mt-6">
-        <Field label="Target date" hint={goal.targetDate ? undefined : 'optional'} htmlFor="target-date">
-          <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+      {goal.archived ? <p className="mt-2 text-[13px] text-[#9a9a9a]">Archived</p> : null}
+      {sourceTag(goal.source) ? (
+        <p className="mt-2">
+          <SourceTag source={goal.source} />
+        </p>
+      ) : null}
+      {editingDetails && detail ? (
+        <form
+          className="mt-4 grid gap-5 rounded-md border border-white/30 px-4 py-3"
+          data-testid="goal-details-edit"
+          onSubmit={(event) => {
+            event.preventDefault()
+            const title = detail.title.trim()
+            if (!title) {
+              setDetailError('A goal needs a name.')
+              return
+            }
+            updateGoal(goal.id, {
+              title,
+              why: detail.why,
+              targetDate: detail.targetDate || null,
+              category: detail.category,
+              priority: detail.priority,
+              nature: detail.nature,
+            })
+            setEditingDetails(false)
+            setDetailError(null)
+          }}
+        >
+          <Field label="Goal" htmlFor="goal-title">
             <QuietInput
-              id="target-date"
-              type="date"
-              value={goal.targetDate ?? ''}
-              onChange={(event) => updateGoal(goal.id, { targetDate: event.target.value || null })}
-              className="w-fit"
+              id="goal-title"
+              value={detail.title}
+              maxLength={LIMITS.title}
+              autoFocus
+              required
+              onChange={(event) => setDetail({ ...detail, title: event.target.value })}
+              className="text-[1.5rem] md:text-[1.5rem]"
             />
-            {target ? <p className="text-[13px] text-[#9a9a9a] tabular-nums">{target.relative}</p> : null}
-            {goal.targetDate ? (
-              <TextButton type="button" onClick={() => updateGoal(goal.id, { targetDate: null })}>
-                Clear
-              </TextButton>
+          </Field>
+          <Field label="Why" hint="optional" htmlFor="goal-why">
+            <QuietInput
+              id="goal-why"
+              value={detail.why}
+              maxLength={LIMITS.why}
+              placeholder="Why this matters"
+              onChange={(event) => setDetail({ ...detail, why: event.target.value })}
+            />
+          </Field>
+          <Field label="Target date" hint="optional" htmlFor="target-date">
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+              <QuietInput
+                id="target-date"
+                type="date"
+                value={detail.targetDate}
+                onChange={(event) => setDetail({ ...detail, targetDate: event.target.value })}
+                className="w-fit"
+              />
+              {detail.targetDate ? (
+                <TextButton type="button" onClick={() => setDetail({ ...detail, targetDate: '' })}>
+                  Clear
+                </TextButton>
+              ) : null}
+            </div>
+          </Field>
+          <div>
+            <p className="text-[13px] text-[#9a9a9a]">Category</p>
+            <QuietInput
+              value={detail.category}
+              aria-label="Category"
+              maxLength={LIMITS.category}
+              placeholder="Add a category"
+              onChange={(event) => setDetail({ ...detail, category: event.target.value })}
+              className="mt-2"
+            />
+            {categories.length > 0 ? (
+              <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2" role="group" aria-label="Existing categories">
+                {categories.map((name) => (
+                  <button
+                    key={name}
+                    type="button"
+                    aria-pressed={detail.category === name}
+                    className={detail.category === name ? 'text-[14px] text-white' : 'text-[14px] text-[#6f6f6f] hover:text-white'}
+                    onClick={() => setDetail({ ...detail, category: detail.category === name ? '' : name })}
+                  >
+                    {name}
+                  </button>
+                ))}
+              </div>
             ) : null}
           </div>
-        </Field>
-      </div>
-      <div className="mt-8 grid gap-6">
-        <div>
-          <p className="text-[13px] text-[#9a9a9a]">Category</p>
-          <div className="mt-2">
-            <LineField
-              value={goal.category}
-              label="Category"
-              allowEmpty
-              placeholder="Add a category"
-              maxLength={LIMITS.category}
-              onCommit={(category) => updateGoal(goal.id, { category })}
-              className="border-transparent text-[16px] focus-visible:border-white/40 md:text-[16px]"
-            />
-          </div>
-          {categories.length > 0 ? (
-            <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2" role="group" aria-label="Existing categories">
-              {categories.map((name) => (
+          <div>
+            <p className="text-[13px] text-[#9a9a9a]">Priority</p>
+            <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2" role="group" aria-label="Priority">
+              {PRIORITIES.map((priority) => (
                 <button
-                  key={name}
+                  key={priority}
                   type="button"
-                  aria-pressed={goal.category === name}
-                  className={goal.category === name ? 'text-[14px] text-white' : 'text-[14px] text-[#6f6f6f] hover:text-white'}
-                  onClick={() => updateGoal(goal.id, { category: goal.category === name ? '' : name })}
+                  aria-pressed={detail.priority === priority}
+                  className={detail.priority === priority ? 'text-[14px] text-white' : 'text-[14px] text-[#6f6f6f] hover:text-white'}
+                  onClick={() => setDetail({ ...detail, priority })}
                 >
-                  {name}
+                  {priorityLabel(priority)}
                 </button>
               ))}
             </div>
-          ) : null}
-        </div>
-        <div>
-          <p className="text-[13px] text-[#9a9a9a]">Priority</p>
-          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2" role="group" aria-label="Priority">
-            {PRIORITIES.map((priority) => (
-              <button
-                key={priority}
-                type="button"
-                aria-pressed={goal.priority === priority}
-                className={goal.priority === priority ? 'text-[14px] text-white' : 'text-[14px] text-[#6f6f6f] hover:text-white'}
-                onClick={() => updateGoal(goal.id, { priority })}
-              >
-                {priorityLabel(priority)}
-              </button>
-            ))}
           </div>
-        </div>
-        <div>
-          <p className="text-[13px] text-[#9a9a9a]">Nature</p>
-          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2" role="group" aria-label="Nature">
-            {NATURES.map((nature) => (
-              <button
-                key={nature}
-                type="button"
-                aria-pressed={goal.nature === nature}
-                className={goal.nature === nature ? 'text-[14px] text-white' : 'text-[14px] text-[#6f6f6f] hover:text-white'}
-                onClick={() => updateGoal(goal.id, { nature: goal.nature === nature ? null : nature })}
-              >
-                {natureLabel(nature)}
-              </button>
-            ))}
+          <div>
+            <p className="text-[13px] text-[#9a9a9a]">Nature</p>
+            <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2" role="group" aria-label="Nature">
+              {NATURES.map((nature) => (
+                <button
+                  key={nature}
+                  type="button"
+                  aria-pressed={detail.nature === nature}
+                  className={detail.nature === nature ? 'text-[14px] text-white' : 'text-[14px] text-[#6f6f6f] hover:text-white'}
+                  onClick={() => setDetail({ ...detail, nature: detail.nature === nature ? null : nature })}
+                >
+                  {natureLabel(nature)}
+                </button>
+              ))}
+            </div>
           </div>
+          {detailError ? <p className="text-[14px] text-[#9a9a9a]">{detailError}</p> : null}
+          <div className="flex items-center gap-8">
+            <TextButton type="submit" className="text-white">
+              Save
+            </TextButton>
+            <TextButton
+              type="button"
+              onClick={() => {
+                setEditingDetails(false)
+                setDetailError(null)
+              }}
+            >
+              Cancel
+            </TextButton>
+          </div>
+        </form>
+      ) : (
+        <div className="mt-4">
+          <div className="flex items-start gap-1">
+            <h1 className="text-[1.75rem] font-medium tracking-[-0.03em] text-balance sm:text-[2rem]">{goal.title}</h1>
+            {editingSteps ? null : (
+              <button
+                type="button"
+                aria-label="Edit goal"
+                data-testid="edit-goal"
+                className="mt-1 grid size-9 shrink-0 place-items-center text-[#8a8a8a] hover:text-white"
+                onClick={() => {
+                  setDetail({
+                    title: goal.title,
+                    why: goal.why,
+                    targetDate: goal.targetDate ?? '',
+                    category: goal.category,
+                    priority: goal.priority,
+                    nature: goal.nature,
+                  })
+                  setDetailError(null)
+                  setEditingDetails(true)
+                }}
+              >
+                <PencilIcon />
+              </button>
+            )}
+          </div>
+          {goal.why ? <p className="mt-1 text-[15px] leading-snug text-[#9a9a9a]">{goal.why}</p> : null}
+          {tags.length > 0 ? <p className="mt-1 text-[13px] text-[#9a9a9a]">{tags.join(' · ')}</p> : null}
         </div>
-      </div>
-      <div className="mt-12">
-        <Progress done={progress.done} total={progress.total} />
-      </div>
-      <section className="mt-12" aria-live="polite">
+      )}
+      <section className="mt-6" aria-live="polite">
         <h2 className="text-[13px] text-[#9a9a9a]">{upcomingStatus === 'in-progress' ? 'Now' : 'Next'}</h2>
         {upcoming ? (
           <div className="mt-2 grid grid-cols-[2.75rem_2.75rem_minmax(0,1fr)] items-center">
@@ -196,14 +300,14 @@ export function GoalView({ id, graph = false }: { id: string; graph?: boolean })
             </p>
           </div>
         ) : progress.total === 0 ? (
-          <p className="mt-4 text-[1.25rem] text-[#9a9a9a]">Add the first step.</p>
+          <p className="mt-1 text-[15px] text-[#9a9a9a]">Add the first step.</p>
         ) : waiting ? (
-          <div className="mt-4">
+          <div className="mt-1">
             <p className="text-[1.25rem] text-white">Nothing is ready.</p>
-            <p className="mt-2 text-[15px] text-[#9a9a9a]">A step is still waiting on another.</p>
+            <p className="mt-1 text-[15px] text-[#9a9a9a]">A step is still waiting on another.</p>
           </div>
         ) : (
-          <div className="mt-4">
+          <div className="mt-1">
             <p className="text-[1.25rem] text-white">All steps are done.</p>
             {goal.archived ? null : (
               <TextButton
@@ -217,62 +321,104 @@ export function GoalView({ id, graph = false }: { id: string; graph?: boolean })
           </div>
         )}
       </section>
-      <div className="mt-12 flex gap-5 text-[14px]">
-        <Link
-          href={hrefFor({ name: 'goal', id: goal.id })}
-          className={graph ? 'text-[#9a9a9a] hover:text-white' : 'text-white'}
-          aria-current={graph ? undefined : 'page'}
-        >
-          List
-        </Link>
-        <Link
-          href={hrefFor({ name: 'goal', id: goal.id, graph: true })}
-          className={graph ? 'text-white' : 'text-[#9a9a9a] hover:text-white'}
-          aria-current={graph ? 'page' : undefined}
-        >
-          Graph
-        </Link>
-      </div>
-      {graph ? (
-        <>
-          {goal.steps.length === 0 ? (
-            <p className="mt-8 text-[15px] text-[#9a9a9a]">Add a step to see it here.</p>
+      <section className="mt-6">
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="text-[13px] text-[#9a9a9a]">Steps</h2>
+          <div className="flex items-center gap-4">
+            <Link
+              href={hrefFor({ name: 'goal', id: goal.id })}
+              className={graph ? 'text-[13px] text-[#9a9a9a] hover:text-white' : 'text-[13px] text-white'}
+              aria-current={graph ? undefined : 'page'}
+            >
+              List
+            </Link>
+            <Link
+              href={hrefFor({ name: 'goal', id: goal.id, graph: true })}
+              className={graph ? 'text-[13px] text-white' : 'text-[13px] text-[#9a9a9a] hover:text-white'}
+              aria-current={graph ? 'page' : undefined}
+            >
+              Graph
+            </Link>
+            <button
+              type="button"
+              aria-pressed={showDeps}
+              data-testid="step-dependencies"
+              className={showDeps ? 'text-[13px] text-white' : 'text-[13px] text-[#6f6f6f] hover:text-white'}
+              onClick={() => setShowDeps((open) => !open)}
+            >
+              Dependencies
+            </button>
+            {editingDetails || editingSteps ? null : (
+              <button
+                type="button"
+                aria-label="Edit steps"
+                data-testid="edit-steps"
+                className="grid size-9 place-items-center text-[#8a8a8a] hover:text-white"
+                onClick={beginSteps}
+              >
+                <PencilIcon />
+              </button>
+            )}
+          </div>
+        </div>
+        <div className={editingSteps ? 'mt-2 rounded-md border border-white/30 px-3 py-3' : 'mt-2'} data-testid={editingSteps ? 'steps-edit' : undefined}>
+          {editingSteps ? (
+            <div className="mb-3 flex items-center gap-6">
+              <TextButton type="button" className="text-white" onClick={finishSteps}>
+                Save
+              </TextButton>
+              <TextButton type="button" onClick={cancelSteps}>
+                Cancel
+              </TextButton>
+            </div>
+          ) : null}
+          {graph ? (
+            <>
+              {goal.steps.length === 0 ? (
+                <p className="text-[15px] text-[#9a9a9a]">Add a step to see it here.</p>
+              ) : (
+                <GoalGraph goal={goal} />
+              )}
+              {editingSteps ? (
+                <form onSubmit={add} className="mt-4 flex items-end gap-4">
+                  <label className="sr-only" htmlFor="add-step-graph">
+                    New step
+                  </label>
+                  <input
+                    id="add-step-graph"
+                    ref={addRef}
+                    value={draft}
+                    maxLength={LIMITS.step}
+                    placeholder="Add a step"
+                    autoComplete="off"
+                    enterKeyHint="done"
+                    onChange={(event) => setDraft(event.target.value)}
+                    data-testid="add-step"
+                    className="h-11 min-w-0 flex-1 border-0 border-b border-white/20 bg-transparent text-base text-white outline-none placeholder:text-[#8f8f8f] focus:border-white"
+                  />
+                  <TextButton type="submit" disabled={!draft.trim()} className="disabled:opacity-30">
+                    Add
+                  </TextButton>
+                </form>
+              ) : null}
+              {addError ? <p className="mt-3 text-[14px] text-[#9a9a9a]">{addError}</p> : null}
+            </>
+          ) : editingSteps ? (
+            <StepList goal={goal} addRef={addRef} showDeps={showDeps} embedded />
           ) : (
-            <GoalGraph goal={goal} />
+            <StepOutline goal={goal} showDeps={showDeps} />
           )}
-          <form onSubmit={add} className="mt-6 flex items-end gap-4">
-            <label className="sr-only" htmlFor="add-step-graph">
-              New step
-            </label>
-            <input
-              id="add-step-graph"
-              ref={addRef}
-              value={draft}
-              maxLength={LIMITS.step}
-              placeholder="Add a step"
-              autoComplete="off"
-              enterKeyHint="done"
-              onChange={(event) => setDraft(event.target.value)}
-              data-testid="add-step"
-              className="h-11 min-w-0 flex-1 border-0 border-b border-white/20 bg-transparent text-base text-white outline-none placeholder:text-[#8f8f8f] focus:border-white"
-            />
-            <TextButton type="submit" disabled={!draft.trim()} className="disabled:opacity-30">
-              Add
-            </TextButton>
-          </form>
-          {addError ? <p className="mt-3 text-[14px] text-[#9a9a9a]">{addError}</p> : null}
-        </>
-      ) : (
-        <StepList goal={goal} addRef={addRef} />
-      )}
-      <div className="mt-20 flex items-center gap-8">
+        </div>
+      </section>
+      <div className="mt-10 flex items-center gap-8">
         <TextButton
           type="button"
+          className="text-[#6f6f6f]"
           onClick={() => updateGoal(goal.id, { archived: !goal.archived })}
         >
           {goal.archived ? 'Restore' : 'Archive'}
         </TextButton>
-        <TextButton type="button" onClick={() => setConfirming(true)}>
+        <TextButton type="button" className="text-[#6f6f6f]" onClick={() => setConfirming(true)}>
           Delete
         </TextButton>
       </div>
@@ -288,6 +434,21 @@ export function GoalView({ id, graph = false }: { id: string; graph?: boolean })
         }}
       />
     </div>
+  )
+}
+
+function PencilIcon() {
+  return (
+    <svg viewBox="0 0 16 16" className="size-4" aria-hidden="true">
+      <path d="M9.4 2.9 13.1 6.6" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+      <path
+        d="M2.6 13.4 3.2 10.6 10.8 3.1c.35-.35.95-.35 1.3 0l.8.8c.35.35.35.95 0 1.3L5.3 12.7 2.6 13.4z"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinejoin="round"
+      />
+    </svg>
   )
 }
 

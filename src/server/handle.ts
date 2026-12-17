@@ -305,6 +305,16 @@ function stepInput(body: Record<string, unknown>): StepInput {
     }
     input.status = body.status as StepStatus
   }
+  if (body.parentId !== undefined) {
+    if (body.parentId !== null && typeof body.parentId !== 'string') {
+      throw new HubError(400, 'parentId must be a step id or null.')
+    }
+    input.parentId = body.parentId
+  }
+  if (body.blocksChildren !== undefined) {
+    if (typeof body.blocksChildren !== 'boolean') throw new HubError(400, 'blocksChildren must be true or false.')
+    input.blocksChildren = body.blocksChildren
+  }
   if (body.dependsOn !== undefined) {
     if (!Array.isArray(body.dependsOn) || body.dependsOn.some((item) => typeof item !== 'string')) {
       throw new HubError(400, 'dependsOn must be a list of step ids.')

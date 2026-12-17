@@ -4,21 +4,14 @@ import {
   displayPositions,
   effectiveStatus,
   GRAPH,
+  nestedRelatives,
+  nextStatus,
   type Goal,
   type Step,
   type StepStatus,
 } from '../model.ts'
 import { useGoals } from '../goals.tsx'
 import { TextButton } from './bits.tsx'
-
-const ACCENT = '#c8b99a'
-
-const STATUS_CHOICES: { id: StepStatus; label: string }[] = [
-  { id: 'not-started', label: 'Not started' },
-  { id: 'in-progress', label: 'In progress' },
-  { id: 'blocked', label: 'Blocked' },
-  { id: 'done', label: 'Done' },
-]
 
 type Point = { x: number; y: number }
 type Selection = { kind: 'node'; id: string } | { kind: 'edge'; from: string; to: string }
@@ -122,10 +115,14 @@ export function GoalGraph({ goal }: { goal: Goal }) {
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
-      if (selected?.kind !== 'edge') return
-      if (event.key !== 'Delete' && event.key !== 'Backspace') return
       const target = event.target
       if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return
+      if (event.key === 'Escape' && selected?.kind === 'node') {
+        setSelected(null)
+        return
+      }
+      if (selected?.kind !== 'edge') return
+      if (event.key !== 'Delete' && event.key !== 'Backspace') return
       event.preventDefault()
       unlinkSteps(goal.id, selected.to, selected.from)
       setSelected(null)
@@ -191,6 +188,13 @@ export function GoalGraph({ goal }: { goal: Goal }) {
       if (drag.moved) {
         const world = toWorld(event.clientX, event.clientY)
         placeSteps(goal.id, new Map([[drag.id, { x: world.x - drag.grabX, y: world.y - drag.grabY }]]))
+      } else if (selected?.kind === 'node' && selected.id !== drag.id) {
+        const target = goal.steps.find((step) => step.id === drag.id)
+        const already = target?.dependsOn.includes(selected.id) ?? false
+        if (already) unlinkSteps(goal.id, drag.id, selected.id)
+        else if (canLink(goal.steps, drag.id, selected.id)) linkSteps(goal.id, drag.id, selected.id)
+        else if (nestedRelatives(goal.steps, drag.id, selected.id)) setNote('A step can’t block one inside its own branch.')
+        else setNote('Those steps would loop.')
       } else {
         setSelected({ kind: 'node', id: drag.id })
       }
@@ -203,7 +207,7 @@ export function GoalGraph({ goal }: { goal: Goal }) {
       setLink(null)
       if (!target) return
       if (!canLink(goal.steps, target, drag.fromId)) {
-        setNote('Those steps would depend on each other.')
+        setNote(nestedRelatives(goal.steps, target, drag.fromId) ? 'A step can’t block one inside its own branch.' : 'Those steps would loop.')
         return
       }
       linkSteps(goal.id, target, drag.fromId)
@@ -248,24 +252,11 @@ export function GoalGraph({ goal }: { goal: Goal }) {
           </TextButton>
         ) : null}
       </div>
-      {selectedStep ? (
-        <div className="mt-1 flex flex-wrap gap-x-5" role="group" aria-label={`Status for ${selectedStep.title}`}>
-          {STATUS_CHOICES.map((choice) => (
-            <TextButton
-              key={choice.id}
-              type="button"
-              className={choice.id === selectedStep.status ? 'h-10 text-white' : 'h-10'}
-              onClick={() => updateStep(goal.id, selectedStep.id, { status: choice.id })}
-            >
-              {choice.label}
-            </TextButton>
-          ))}
-        </div>
-      ) : (
-        <p className="mt-1 text-[13px] text-[#9a9a9a]">
-          Drag a node to place it. Drag from its ring to a step that should wait.
-        </p>
-      )}
+      <p className="mt-1 text-[13px] text-[#9a9a9a]">
+        {selected?.kind === 'node'
+          ? `“${selectedStep?.title ?? 'This step'}” is selected. Click the steps it blocks.`
+          : 'Click a step, then click the steps it blocks.'}
+      </p>
       <p className="sr-only" aria-live="polite">
         {note}
       </p>
@@ -353,6 +344,7 @@ export function GoalGraph({ goal }: { goal: Goal }) {
                   }
                   svgRef.current?.setPointerCapture(event.pointerId)
                 }}
+                onCycle={() => updateStep(goal.id, step.id, { status: nextStatus(effectiveStatus(step, goal.steps)) })}
                 onLinkStart={(event) => {
                   const world = toWorld(event.clientX, event.clientY)
                   dragRef.current = { kind: 'link', pointerId: event.pointerId, fromId: step.id }
@@ -407,6 +399,13 @@ export function StepSketch({ steps }: { steps: readonly Step[] }) {
   )
 }
 
+function nodeChrome(status: StepStatus): { stroke: string; opacity: number; filter?: string } {
+  if (status === 'done') return { stroke: '#ffffff', opacity: 1, filter: 'drop-shadow(0 0 3px rgba(255,255,255,0.95))' }
+  if (status === 'in-progress') return { stroke: '#f4f4f4', opacity: 1, filter: 'drop-shadow(0 0 6px rgba(255,255,255,0.8))' }
+  if (status === 'blocked') return { stroke: '#ff3b30', opacity: 1 }
+  return { stroke: '#ffffff', opacity: 0.22 }
+}
+
 function GraphNode({
   step,
   steps,
@@ -414,6 +413,7 @@ function GraphNode({
   selected,
   onDragStart,
   onLinkStart,
+  onCycle,
 }: {
   step: Step
   steps: readonly Step[]
@@ -421,40 +421,56 @@ function GraphNode({
   selected: boolean
   onDragStart?: (event: React.PointerEvent<SVGElement>) => void
   onLinkStart?: (event: React.PointerEvent<SVGCircleElement>) => void
+  onCycle?: () => void
 }) {
   const status = effectiveStatus(step, steps)
-  const stroke = status === 'in-progress' ? ACCENT : '#ffffff'
-  const opacity = status === 'not-started' ? 0.4 : status === 'blocked' ? 0.7 : 1
+  const chrome = nodeChrome(status)
   return (
-    <g data-node="true" data-testid="graph-node" transform={`translate(${point.x} ${point.y})`}>
+    <g data-node="true" data-testid="graph-node" data-selected={selected ? 'true' : undefined} transform={`translate(${point.x} ${point.y})`}>
+      {selected ? (
+        <rect x={-5} y={-5} width={GRAPH.width + 10} height={GRAPH.height + 10} rx={10} fill="none" stroke="#ffffff" strokeWidth={1} pointerEvents="none" />
+      ) : null}
       <rect
         width={GRAPH.width}
         height={GRAPH.height}
         rx={8}
         fill="#000"
-        stroke={selected ? '#ffffff' : stroke}
-        strokeOpacity={selected ? 1 : opacity}
-        strokeWidth={1}
-        strokeDasharray={status === 'blocked' ? '3 3' : undefined}
+        stroke={chrome.stroke}
+        strokeOpacity={chrome.opacity}
+        strokeWidth={status === 'done' ? 1.6 : 1}
+        style={chrome.filter ? { filter: chrome.filter } : undefined}
         onPointerDown={(event) => {
           event.stopPropagation()
           onDragStart?.(event)
         }}
       />
       <circle
+        data-status="true"
+        cx={16}
+        cy={GRAPH.height / 2}
+        r={11}
+        fill="transparent"
+        onPointerDown={(event) => {
+          event.stopPropagation()
+          onCycle?.()
+        }}
+      />
+      <circle
         cx={16}
         cy={GRAPH.height / 2}
         r={3.5}
-        fill={status === 'in-progress' ? ACCENT : status === 'done' ? '#ffffff' : 'none'}
-        stroke={status === 'in-progress' ? ACCENT : '#ffffff'}
-        strokeOpacity={status === 'not-started' ? 0.45 : 0.9}
-        strokeDasharray={status === 'blocked' ? '1.5 1.5' : undefined}
+        fill={status === 'done' ? '#ffffff' : 'none'}
+        stroke={status === 'blocked' ? '#ff3b30' : '#ffffff'}
+        strokeOpacity={status === 'not-started' ? 0.3 : 1}
         pointerEvents="none"
       />
       <foreignObject x={28} y={8} width={GRAPH.width - 48} height={GRAPH.height - 16} pointerEvents="none">
         <div
           className="truncate text-[13px] leading-8"
-          style={{ color: status === 'done' ? '#8f8f8f' : '#ffffff' }}
+          style={{
+            color: status === 'done' ? '#8f8f8f' : '#ffffff',
+            textDecoration: status === 'done' ? 'line-through' : undefined,
+          }}
         >
           {step.title}
         </div>

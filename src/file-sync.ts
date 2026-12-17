@@ -11,6 +11,7 @@ export function formatHubFile(state: HubState): string {
     updatedAt: state.updatedAt,
     goals: state.goals,
     now: state.now,
+    days: state.days,
     tombstones: state.tombstones,
     activity: state.activity,
   }

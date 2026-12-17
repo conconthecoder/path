@@ -19,6 +19,8 @@ const at = (day: string) => `2026-12-${day}T00:00:00.000Z`
 function step(partial: Partial<Step> & Pick<Step, 'id' | 'title'>): Step {
   return {
     status: 'not-started',
+    parentId: null,
+    blocksChildren: false,
     dependsOn: [],
     x: null,
     y: null,

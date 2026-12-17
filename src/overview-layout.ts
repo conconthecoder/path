@@ -65,7 +65,8 @@ export function layoutOverview(goals: readonly Goal[]): {
     const known = new Set(goal.steps.map((step) => step.id))
     for (const step of goal.steps) {
       const roots = step.dependsOn.filter((id) => id !== step.id && known.has(id))
-      if (roots.length === 0) edges.push({ from: goal.id, to: step.id })
+      const nested = step.parentId !== null && known.has(step.parentId)
+      if (roots.length === 0 && !nested) edges.push({ from: goal.id, to: step.id })
       for (const from of roots) edges.push({ from, to: step.id })
     }
     for (const column of columnIndexes) {

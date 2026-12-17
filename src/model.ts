@@ -29,6 +29,25 @@ export type NowBoard = {
   updatedBy: string
 }
 
+/** A quick item on a day’s list. It is not a step on a goal. */
+export type TodoItem = {
+  id: string
+  title: string
+  done: boolean
+  parentId: string | null
+  updatedAt: string
+  updatedBy: string
+}
+
+/** One calendar day’s to-do list. The date is a local `YYYY-MM-DD`. */
+export type TodoDay = {
+  date: string
+  items: TodoItem[]
+}
+
+export const TODO_LIMIT = 80
+export const TODO_DAY_LIMIT = 90
+
 export const STEP_STATUSES = ['not-started', 'in-progress', 'blocked', 'done'] as const
 export type StepStatus = (typeof STEP_STATUSES)[number]
 
@@ -44,6 +63,10 @@ export type Step = {
   id: string
   title: string
   status: StepStatus
+  /** Another step on the same goal. Null means a top-level step. Missing on old data. */
+  parentId: string | null
+  /** When true, this step’s unfinished dependencies also block its sub-steps. Missing means false. */
+  blocksChildren: boolean
   dependsOn: string[]
   x: number | null
   y: number | null
@@ -72,6 +95,7 @@ export type Goal = {
 export type PathDocument = {
   goals: Goal[]
   now: NowBoard
+  days: TodoDay[]
 }
 
 export type Backup = {
@@ -80,6 +104,7 @@ export type Backup = {
   exportedAt?: string
   goals: Goal[]
   now: NowBoard
+  days: TodoDay[]
 }
 
 export function oneLine(value: string, max: number): string {
@@ -138,6 +163,8 @@ export function createStep(title: string, source?: string, now = new Date()): St
     id: createId(),
     title: cleaned,
     status: 'not-started',
+    parentId: null,
+    blocksChildren: false,
     dependsOn: [],
     x: null,
     y: null,
@@ -208,6 +235,50 @@ export function pruneNow(board: NowBoard, goals: readonly Goal[]): NowBoard {
   return { ...board, primary, secondary }
 }
 
+export function nextStatus(status: StepStatus): StepStatus {
+  const index = STEP_STATUSES.indexOf(status)
+  return STEP_STATUSES[(index + 1) % STEP_STATUSES.length] ?? 'not-started'
+}
+
+/** Local calendar day, so “today” follows the device rather than UTC. */
+export function todayKey(now = new Date()): string {
+  const year = now.getFullYear()
+  const month = String(now.getMonth() + 1).padStart(2, '0')
+  const day = String(now.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
+export function dayItems(days: readonly TodoDay[], date: string): TodoItem[] {
+  return days.find((day) => day.date === date)?.items ?? []
+}
+
+export function todoChildren(items: readonly TodoItem[], parentId: string): TodoItem[] {
+  return items.filter((item) => item.parentId === parentId)
+}
+
+/** Drop a missing parent and a parent cycle. Order is kept. */
+export function settleTodos(items: readonly TodoItem[]): TodoItem[] {
+  const ids = new Set(items.map((item) => item.id))
+  const next = items.map((item) => ({
+    ...item,
+    parentId: item.parentId && item.parentId !== item.id && ids.has(item.parentId) ? item.parentId : null,
+  }))
+  const byId = new Map(next.map((item) => [item.id, item]))
+  for (const item of next) {
+    const seen = new Set<string>([item.id])
+    let cursor = item.parentId
+    while (cursor) {
+      if (seen.has(cursor)) {
+        item.parentId = null
+        break
+      }
+      seen.add(cursor)
+      cursor = byId.get(cursor)?.parentId ?? null
+    }
+  }
+  return next
+}
+
 export function goalCategories(goals: readonly Goal[]): string[] {
   const seen = new Set<string>()
   const names: string[] = []
@@ -220,37 +291,185 @@ export function goalCategories(goals: readonly Goal[]): string[] {
   return names.sort((left, right) => left.localeCompare(right))
 }
 
+export function childrenOf(steps: readonly Step[], parentId: string): Step[] {
+  return steps.filter((step) => step.parentId === parentId)
+}
+
+export function isLeaf(steps: readonly Step[], step: Step): boolean {
+  return !steps.some((item) => item.parentId === step.id)
+}
+
+export function leafSteps(steps: readonly Step[]): Step[] {
+  return steps.filter((step) => isLeaf(steps, step))
+}
+
+/** A step with sub-steps is done when every sub-step is done. A leaf uses its own status. */
+export function isComplete(step: Step, steps: readonly Step[], seen = new Set<string>()): boolean {
+  if (seen.has(step.id)) return false
+  const next = new Set(seen)
+  next.add(step.id)
+  const children = childrenOf(steps, step.id)
+  if (children.length === 0) return step.status === 'done'
+  return children.every((child) => isComplete(child, steps, next))
+}
+
+export function parentStep(steps: readonly Step[], step: Step): Step | undefined {
+  if (!step.parentId) return undefined
+  return steps.find((item) => item.id === step.parentId)
+}
+
+export function isAncestor(steps: readonly Step[], ancestorId: string, stepId: string): boolean {
+  const byId = new Map(steps.map((step) => [step.id, step]))
+  let cursor = byId.get(stepId)?.parentId ?? null
+  const seen = new Set<string>()
+  while (cursor) {
+    if (cursor === ancestorId) return true
+    if (seen.has(cursor)) return false
+    seen.add(cursor)
+    cursor = byId.get(cursor)?.parentId ?? null
+  }
+  return false
+}
+
+export function parentWouldCycle(steps: readonly Step[], stepId: string, parentId: string): boolean {
+  return stepId === parentId || isAncestor(steps, stepId, parentId)
+}
+
+export function nestedRelatives(steps: readonly Step[], leftId: string, rightId: string): boolean {
+  return leftId === rightId || isAncestor(steps, leftId, rightId) || isAncestor(steps, rightId, leftId)
+}
+
+/** Unfinished dependencies keeping this step waiting. A parent’s blockers count only when that parent blocks its sub-steps. */
+export function blockingSteps(step: Step, steps: readonly Step[]): Step[] {
+  const byId = new Map(steps.map((item) => [item.id, item]))
+  const found: Step[] = []
+  const seen = new Set<string>()
+  function add(id: string) {
+    if (seen.has(id)) return
+    const dependency = byId.get(id)
+    if (!dependency || isComplete(dependency, steps)) return
+    seen.add(id)
+    found.push(dependency)
+  }
+  for (const id of step.dependsOn) add(id)
+  let parent = parentStep(steps, step)
+  const walked = new Set<string>([step.id])
+  while (parent && !walked.has(parent.id)) {
+    walked.add(parent.id)
+    if (parent.blocksChildren) {
+      for (const id of parent.dependsOn) add(id)
+    }
+    parent = parentStep(steps, parent)
+  }
+  return found
+}
+
+/** Steps that list this one as a dependency, at any depth. */
+export function stepsUnlockedBy(step: Step, steps: readonly Step[]): Step[] {
+  return steps.filter((item) => item.dependsOn.includes(step.id))
+}
+
+export function stepDepth(steps: readonly Step[], step: Step): number {
+  let depth = 0
+  let parent = parentStep(steps, step)
+  const seen = new Set<string>([step.id])
+  while (parent && !seen.has(parent.id)) {
+    seen.add(parent.id)
+    depth += 1
+    parent = parentStep(steps, parent)
+  }
+  return depth
+}
+
+/** Roots first, then each step’s sub-steps, following the stored order. */
+export function treeOrder(steps: readonly Step[]): Step[] {
+  const roots = steps.filter((step) => !step.parentId || !steps.some((item) => item.id === step.parentId))
+  const ordered: Step[] = []
+  const seen = new Set<string>()
+  function visit(step: Step) {
+    if (seen.has(step.id)) return
+    seen.add(step.id)
+    ordered.push(step)
+    for (const child of childrenOf(steps, step.id)) visit(child)
+  }
+  for (const root of roots) visit(root)
+  for (const step of steps) visit(step)
+  return ordered
+}
+
+/** Drop missing parents, parent cycles, and dependencies inside the same branch. */
+export function settleSteps(steps: readonly Step[]): Step[] {
+  const ids = new Set(steps.map((step) => step.id))
+  const next = steps.map((step) => ({
+    ...step,
+    parentId: step.parentId && step.parentId !== step.id && ids.has(step.parentId) ? step.parentId : null,
+  }))
+  const byId = new Map(next.map((step) => [step.id, step]))
+  for (const step of next) {
+    const seen = new Set<string>([step.id])
+    let cursor = step.parentId
+    while (cursor) {
+      if (seen.has(cursor)) {
+        step.parentId = null
+        break
+      }
+      seen.add(cursor)
+      cursor = byId.get(cursor)?.parentId ?? null
+    }
+  }
+  return next.map((step) => ({
+    ...step,
+    dependsOn: unique(
+      step.dependsOn.filter((id) => id !== step.id && ids.has(id) && !nestedRelatives(next, step.id, id)),
+    ),
+  }))
+}
+
 export function progressOf(goal: Goal): { done: number; total: number; ratio: number } {
-  const total = goal.steps.length
-  const done = goal.steps.reduce((count, step) => count + (step.status === 'done' ? 1 : 0), 0)
+  const leaves = leafSteps(goal.steps)
+  const total = leaves.length
+  const done = leaves.reduce((count, step) => count + (step.status === 'done' ? 1 : 0), 0)
   return { done, total, ratio: total === 0 ? 0 : done / total }
 }
 
-export function isAutoBlocked(step: Step, steps: readonly Step[]): boolean {
-  if (step.status === 'done') return false
+function blockedByOwnDependencies(step: Step, steps: readonly Step[]): boolean {
   return step.dependsOn.some((id) => {
     const dependency = steps.find((item) => item.id === id)
-    return dependency !== undefined && dependency.status !== 'done'
+    return dependency !== undefined && !isComplete(dependency, steps)
   })
 }
 
+export function isAutoBlocked(step: Step, steps: readonly Step[]): boolean {
+  if (isLeaf(steps, step) && step.status === 'done') return false
+  if (blockedByOwnDependencies(step, steps)) return true
+  let parent = parentStep(steps, step)
+  const seen = new Set<string>([step.id])
+  while (parent && !seen.has(parent.id)) {
+    seen.add(parent.id)
+    if (parent.blocksChildren && blockedByOwnDependencies(parent, steps)) return true
+    parent = parentStep(steps, parent)
+  }
+  return false
+}
+
 export function effectiveStatus(step: Step, steps: readonly Step[]): StepStatus {
-  if (step.status === 'done') return 'done'
   if (isAutoBlocked(step, steps)) return 'blocked'
+  if (isComplete(step, steps)) return 'done'
   if (step.status === 'in-progress' || step.status === 'blocked') return step.status
+  if (childrenOf(steps, step.id).some((child) => effectiveStatus(child, steps) === 'in-progress')) return 'in-progress'
   return 'not-started'
 }
 
 export function unfinishedDependencies(step: Step, steps: readonly Step[]): Step[] {
   return step.dependsOn.flatMap((id) => {
     const dependency = steps.find((item) => item.id === id)
-    return dependency && dependency.status !== 'done' ? [dependency] : []
+    return dependency && !isComplete(dependency, steps) ? [dependency] : []
   })
 }
 
 export function nextStep(goal: Goal): Step | undefined {
   let ready: Step | undefined
-  for (const step of goal.steps) {
+  for (const step of leafSteps(goal.steps)) {
     const status = effectiveStatus(step, goal.steps)
     if (status === 'in-progress') return step
     if (!ready && status === 'not-started') ready = step
@@ -288,6 +507,7 @@ export function dependencyWouldCycle(
 
 export function canLink(steps: readonly Step[], dependentId: string, prerequisiteId: string): boolean {
   if (dependentId === prerequisiteId) return false
+  if (nestedRelatives(steps, dependentId, prerequisiteId)) return false
   const dependent = steps.find((step) => step.id === dependentId)
   const prerequisite = steps.find((step) => step.id === prerequisiteId)
   if (!dependent || !prerequisite) return false
@@ -339,9 +559,18 @@ export function layoutPositions(steps: readonly Step[]): Map<string, { x: number
   }
 
   for (const step of steps) depthOf(step.id)
+
+  function columnOf(id: string, seen = new Set<string>()): number {
+    if (seen.has(id)) return depth.get(id) ?? 0
+    seen.add(id)
+    const step = steps.find((item) => item.id === id)
+    if (!step?.parentId || !steps.some((item) => item.id === step.parentId)) return depth.get(id) ?? 0
+    return columnOf(step.parentId, seen)
+  }
+
   const columns = new Map<number, string[]>()
-  for (const step of steps) {
-    const column = depth.get(step.id) ?? 0
+  for (const step of treeOrder(steps)) {
+    const column = columnOf(step.id)
     const ids = columns.get(column) ?? []
     ids.push(step.id)
     columns.set(column, ids)
@@ -349,8 +578,10 @@ export function layoutPositions(steps: readonly Step[]): Map<string, { x: number
   const positions = new Map<string, { x: number; y: number }>()
   for (const [column, ids] of columns) {
     ids.forEach((id, index) => {
+      const step = steps.find((item) => item.id === id)
+      const nest = step ? Math.min(stepDepth(steps, step), 2) : 0
       positions.set(id, {
-        x: GRAPH.origin + column * GRAPH.column,
+        x: GRAPH.origin + column * GRAPH.column + nest * 20,
         y: GRAPH.origin + index * GRAPH.row,
       })
     })
@@ -436,13 +667,19 @@ export function formatTarget(
   return { date, relative }
 }
 
-export function toBackup(goals: Goal[], at = new Date(), board: NowBoard = emptyNow()): Backup {
+export function toBackup(
+  goals: Goal[],
+  at = new Date(),
+  board: NowBoard = emptyNow(),
+  days: readonly TodoDay[] = [],
+): Backup {
   return {
     app: BACKUP_APP,
     version: BACKUP_VERSION,
     exportedAt: at.toISOString(),
     goals,
     now: pruneNow(board, goals),
+    days: parseDays(days),
   }
 }
 
@@ -485,7 +722,15 @@ export function parseDocument(data: unknown): PathDocument {
       ids.add(step.id)
     }
   }
-  return { goals, now: pruneNow(parseNow(record.now), goals) }
+  const days = parseDays(record.days)
+  const taken = ids
+  for (const day of days) {
+    for (const item of day.items) {
+      if (taken.has(item.id)) throw new Error('Two items share the same id.')
+      taken.add(item.id)
+    }
+  }
+  return { goals, now: pruneNow(parseNow(record.now), goals), days }
 }
 
 function parseGoal(value: unknown, index: number): Goal {
@@ -507,11 +752,7 @@ function parseGoal(value: unknown, index: number): Goal {
   }
   const createdAt = parseTimestamp(record.createdAt, new Date(0).toISOString())
   const parsedSteps = stepsValue.map((step, stepIndex) => parseStep(step, label, stepIndex, createdAt))
-  const known = new Set(parsedSteps.map((step) => step.id))
-  const steps = parsedSteps.map((step) => ({
-    ...step,
-    dependsOn: unique(step.dependsOn.filter((id) => id !== step.id && known.has(id))),
-  }))
+  const steps = settleSteps(parsedSteps)
   const source = parseSourceField(record.source)
   return {
     id: requiredString(record.id, `${label} is missing an id.`),
@@ -538,6 +779,45 @@ function parsePriority(value: unknown): Priority {
 function parseNature(value: unknown): Nature | null {
   if (value === 'practical' || value === 'abstract') return value
   return null
+}
+
+function parseDays(value: unknown): TodoDay[] {
+  if (value === undefined || value === null) return []
+  if (!Array.isArray(value)) return []
+  const days: TodoDay[] = []
+  for (const entry of value) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
+    const record = entry as Record<string, unknown>
+    if (typeof record.date !== 'string' || !isIsoDate(record.date)) continue
+    if (days.some((day) => day.date === record.date)) continue
+    const raw = Array.isArray(record.items) ? record.items : []
+    const items: TodoItem[] = []
+    for (const item of raw) {
+      if (items.length >= TODO_LIMIT) break
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+      const row = item as Record<string, unknown>
+      if (typeof row.id !== 'string' || !row.id.trim()) continue
+      if (typeof row.title !== 'string') continue
+      const title = oneLine(row.title, LIMITS.step)
+      if (!title) continue
+      const id = row.id.trim()
+      if (items.some((existing) => existing.id === id)) continue
+      const source = parseSourceField(row.updatedBy)
+      items.push({
+        id,
+        title,
+        done: row.done === true,
+        parentId: typeof row.parentId === 'string' && row.parentId.trim() ? row.parentId.trim() : null,
+        updatedAt: parseTimestamp(row.updatedAt, new Date(0).toISOString()),
+        updatedBy: source,
+      })
+    }
+    const settled = settleTodos(items)
+    if (settled.length === 0) continue
+    days.push({ date: record.date, items: settled })
+  }
+  days.sort((left, right) => (left.date < right.date ? -1 : 1))
+  return days.slice(-TODO_DAY_LIMIT)
 }
 
 function parseNow(value: unknown): NowBoard {
@@ -572,6 +852,8 @@ function parseStep(value: unknown, goalLabel: string, index: number, fallbackAt:
     id: requiredString(record.id, `${label} is missing an id.`),
     title,
     status: parseStatus(record, label),
+    parentId: typeof record.parentId === 'string' && record.parentId.trim() ? record.parentId.trim() : null,
+    blocksChildren: record.blocksChildren === true,
     dependsOn: parseIdList(record.dependsOn),
     x: finiteNumber(record.x),
     y: finiteNumber(record.y),

@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest'
 import {
   assertGoalCapacity,
   assertStepCapacity,
+  blockingSteps,
   canLink,
   countStatuses,
+  emptyNow,
   createGoal,
   effectiveStatus,
   formatTarget,
@@ -11,6 +13,7 @@ import {
   LIMITS,
   layoutPositions,
   moveItem,
+  nextStatus,
   nextStep,
   parseBackup,
   parseDocument,
@@ -26,6 +29,8 @@ import {
 function step(partial: Partial<Step> & Pick<Step, 'id' | 'title'>): Step {
   return {
     status: 'not-started',
+    parentId: null,
+    blocksChildren: false,
     dependsOn: [],
     x: null,
     y: null,
@@ -354,5 +359,115 @@ describe('dependencies', () => {
     expect(positions.get('b')!.x).toBeGreaterThan(positions.get('a')!.x)
     expect(positions.get('c')!.x).toBeGreaterThan(positions.get('b')!.x)
     expect(positions.get('a')?.y).toBe(positions.get('b')?.y)
+  })
+})
+
+describe('nested steps', () => {
+  const steps = [
+    step({ id: 'gate', title: 'Gate' }),
+    step({ id: 'parent', title: 'Draft', dependsOn: ['gate'] }),
+    step({ id: 'child', title: 'Opening', parentId: 'parent' }),
+    step({ id: 'leaf', title: 'Close', parentId: 'parent', status: 'done' }),
+    step({ id: 'other', title: 'Notes', dependsOn: ['child'] }),
+  ]
+
+  it('loads a backup that has no parent or blocksChildren', () => {
+    const goals = parseBackup({
+      app: 'path',
+      version: 3,
+      goals: [{ id: 'g', title: 'Run', steps: [{ id: 's', title: 'Go', status: 'not-started' }] }],
+    })
+    expect(goals[0]?.steps[0]).toMatchObject({ parentId: null, blocksChildren: false })
+  })
+
+  it('keeps a parent and a sub-step through export and import', () => {
+    const goals = [
+      goal({
+        id: 'g',
+        title: 'Write',
+        steps: [step({ id: 'p', title: 'Draft', blocksChildren: true }), step({ id: 'c', title: 'Page', parentId: 'p' })],
+      }),
+    ]
+    const restored = parseDocument(JSON.parse(JSON.stringify(toBackup(goals))))
+    expect(restored.goals[0]?.steps.map((item) => [item.id, item.parentId, item.blocksChildren])).toEqual([
+      ['p', null, true],
+      ['c', 'p', false],
+    ])
+  })
+
+  it('counts a parent done when its sub-steps are done, and progress uses leaves', () => {
+    const open = goal({ id: 'g', title: 'Write', steps })
+    expect(progressOf(open)).toEqual({ done: 1, total: 4, ratio: 0.25 })
+    const finished = steps.map((item) => (item.id === 'child' ? { ...item, status: 'done' as const } : item))
+    expect(effectiveStatus(finished[1]!, finished)).toBe('blocked')
+    const unblocked = finished.map((item) => (item.id === 'gate' ? { ...item, status: 'done' as const } : item))
+    expect(effectiveStatus(unblocked.find((item) => item.id === 'parent')!, unblocked)).toBe('done')
+  })
+
+  it('lets a parent’s blockers stop only the parent until it opts in', () => {
+    expect(effectiveStatus(steps[2]!, steps)).toBe('not-started')
+    expect(blockingSteps(steps[2]!, steps).map((item) => item.id)).toEqual([])
+    const cascading = steps.map((item) => (item.id === 'parent' ? { ...item, blocksChildren: true } : item))
+    expect(effectiveStatus(cascading[2]!, cascading)).toBe('blocked')
+    expect(blockingSteps(cascading[2]!, cascading).map((item) => item.id)).toEqual(['gate'])
+    expect(effectiveStatus(cascading[1]!, cascading)).toBe('blocked')
+  })
+
+  it('allows a dependency across levels and refuses one inside the same branch', () => {
+    expect(steps.find((item) => item.id === 'other')?.dependsOn).toEqual(['child'])
+    expect(canLink(steps, 'child', 'gate')).toBe(true)
+    expect(canLink(steps, 'parent', 'child')).toBe(false)
+    expect(canLink(steps, 'child', 'parent')).toBe(false)
+  })
+
+  it('groups a sub-step under its parent in the layout', () => {
+    const positions = layoutPositions(steps)
+    expect(positions.get('child')!.x).toBeGreaterThan(positions.get('parent')!.x)
+    expect(positions.get('child')!.x - positions.get('parent')!.x).toBeLessThan(GRAPH.column)
+    expect(positions.get('child')!.y).toBeGreaterThan(positions.get('parent')!.y)
+  })
+})
+
+describe('daily list', () => {
+  it('reads a backup that has no daily list', () => {
+    expect(parseDocument({ app: 'path', version: 3, goals: [] }).days).toEqual([])
+  })
+
+  it('keeps a nested to-do through export and import', () => {
+    const days = [
+      {
+        date: '2026-12-16',
+        items: [
+          {
+            id: 'a',
+            title: 'Call',
+            done: false,
+            parentId: null,
+            updatedAt: '2026-12-16T00:00:00.000Z',
+            updatedBy: 'app',
+          },
+          {
+            id: 'b',
+            title: 'Leave a message',
+            done: false,
+            parentId: 'a',
+            updatedAt: '2026-12-16T00:00:00.000Z',
+            updatedBy: 'app',
+          },
+        ],
+      },
+    ]
+    const restored = parseDocument(JSON.parse(JSON.stringify(toBackup([], new Date('2026-12-16T12:00:00.000Z'), emptyNow(), days))))
+    expect(restored.days[0]?.items.map((item) => [item.id, item.parentId])).toEqual([
+      ['a', null],
+      ['b', 'a'],
+    ])
+  })
+
+  it('cycles a status', () => {
+    expect(nextStatus('not-started')).toBe('in-progress')
+    expect(nextStatus('in-progress')).toBe('blocked')
+    expect(nextStatus('blocked')).toBe('done')
+    expect(nextStatus('done')).toBe('not-started')
   })
 })
