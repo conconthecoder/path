@@ -13,6 +13,7 @@ import {
   arrangeGoalSteps,
   deleteGoal as removeGoal,
   deleteStep as removeStep,
+  replaceGoalSteps,
   deleteTodo,
   emptyHub,
   importGoals,
@@ -38,6 +39,7 @@ import {
   withoutDependency,
   type Goal,
   type NowBoard,
+  type Step,
   type StepStatus,
   type TodoDay,
 } from './model.ts'
@@ -115,6 +117,7 @@ type Store = {
   placeSteps: (goalId: string, updates: ReadonlyMap<string, { x: number; y: number }>) => void
   arrangeSteps: (goalId: string) => void
   deleteStep: (goalId: string, stepId: string) => void
+  restoreSteps: (goalId: string, steps: readonly Step[]) => void
   moveStep: (goalId: string, from: number, to: number) => void
   replaceGoals: (goals: Goal[], board?: NowBoard, days?: TodoDay[]) => void
   addTodo: (title: string, parentId?: string | null) => void
@@ -774,6 +777,13 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
     [commit],
   )
 
+  const restoreSteps = useCallback(
+    (goalId: string, steps: readonly Step[]) => {
+      commit((state) => replaceGoalSteps(state, goalId, steps, 'app'), false)
+    },
+    [commit],
+  )
+
   const moveStep = useCallback(
     (goalId: string, from: number, to: number) => {
       commit((state) => reorderGoalSteps(state, goalId, from, to, 'app'), false)
@@ -841,6 +851,7 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
       placeSteps,
       arrangeSteps,
       deleteStep,
+      restoreSteps,
       moveStep,
       replaceGoals,
       addTodo,
@@ -879,6 +890,7 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
       placeSteps,
       arrangeSteps,
       deleteStep,
+      restoreSteps,
       moveStep,
       replaceGoals,
       addTodo,

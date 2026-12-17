@@ -5,7 +5,7 @@ import { Link } from '../router.tsx'
 import { Progress, statusMarkClass } from './bits.tsx'
 import { cn } from '@/lib/utils'
 
-export function FeaturedGoal({ goal }: { goal: Goal }) {
+export function FeaturedGoal({ goal, reason }: { goal: Goal; reason: string }) {
   const summary = summarizeWhy(goal.why)
   const progress = progressOf(goal)
   const preview = featuredStepPreview(goal)
@@ -14,9 +14,12 @@ export function FeaturedGoal({ goal }: { goal: Goal }) {
     <Link
       href={hrefFor({ name: 'goal', id: goal.id })}
       data-testid="featured-goal"
-      className="mt-12 block border border-white/15 px-5 py-6 sm:px-6 sm:py-7"
+      className="mt-5 block border border-white/15 px-5 py-6 sm:px-6 sm:py-7"
     >
-      <h2 className="text-[1.75rem] font-medium tracking-[-0.03em] text-balance break-words sm:text-[2rem]">
+      <p className="text-[13px] text-[#6f6f6f]" data-testid="featured-reason">
+        {reason}
+      </p>
+      <h2 className="mt-1 text-[1.75rem] font-medium tracking-[-0.03em] text-balance break-words sm:text-[2rem]">
         {goal.title}
       </h2>
       {summary ? <p className="mt-2 truncate text-[15px] text-[#9a9a9a]">{summary}</p> : null}

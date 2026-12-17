@@ -1,6 +1,18 @@
 import { describe, expect, it } from 'vitest'
-import { emptyNow, pruneNow, type Goal, type NowBoard, type Step } from './model.ts'
-import { addToNow, isFocusable, listFocusable, nowHierarchy, promoteToPrimary, removeFromNow, swapNow, type NowTreeNode } from './now.ts'
+import { emptyNow, pruneNow, type Goal, type NowBoard, type Step, type TodoItem } from './model.ts'
+import {
+  TODAY_PREVIEW,
+  addToNow,
+  completedToday,
+  isFocusable,
+  listFocusable,
+  nowHierarchy,
+  openTodoRoots,
+  promoteToPrimary,
+  removeFromNow,
+  swapNow,
+  type NowTreeNode,
+} from './now.ts'
 
 function step(partial: Partial<Step> & Pick<Step, 'id' | 'title'>): Step {
   return {
@@ -12,6 +24,16 @@ function step(partial: Partial<Step> & Pick<Step, 'id' | 'title'>): Step {
     y: null,
     hours: null,
     source: 'app',
+    updatedAt: '2026-12-01T00:00:00.000Z',
+    updatedBy: 'app',
+    ...partial,
+  }
+}
+
+function todo(partial: Partial<TodoItem> & Pick<TodoItem, 'id' | 'title'>): TodoItem {
+  return {
+    done: false,
+    parentId: null,
     updatedAt: '2026-12-01T00:00:00.000Z',
     updatedBy: 'app',
     ...partial,
@@ -208,6 +230,41 @@ describe('Now hierarchy', () => {
       current: false,
       children: [{ title: 'Call', current: true, children: [] }],
     })
+  })
+
+  it('lifts unfinished children when a parent to-do is done', () => {
+    const items = [
+      todo({ id: 'a', title: 'A' }),
+      todo({ id: 'b', title: 'B', parentId: 'a' }),
+      todo({ id: 'c', title: 'C', done: true }),
+      todo({ id: 'd', title: 'D', parentId: 'c' }),
+    ]
+    expect(openTodoRoots(items).map((item) => item.id)).toEqual(['a', 'd'])
+    expect(TODAY_PREVIEW).toBe(3)
+  })
+
+  it('lists to-dos and steps finished on this local day', () => {
+    const now = new Date(2026, 11, 16, 15, 0, 0)
+    const today = now.toISOString()
+    const yesterday = new Date(2026, 11, 15, 15, 0, 0).toISOString()
+    const items = [
+      todo({ id: 'open', title: 'Open', updatedAt: today }),
+      todo({ id: 'done', title: 'Done', done: true, updatedAt: today }),
+      todo({ id: 'old', title: 'Old', done: true, updatedAt: yesterday }),
+    ]
+    const clinic = goal({
+      id: 'g',
+      title: 'Clinic',
+      steps: [
+        step({ id: 's', title: 'Call', status: 'done', updatedAt: today }),
+        step({ id: 't', title: 'Wait', status: 'done', updatedAt: yesterday }),
+        step({ id: 'u', title: 'Later', updatedAt: today }),
+      ],
+    })
+    expect(completedToday([clinic], items, now)).toEqual([
+      { id: 'done', title: 'Done', kind: 'todo', detail: null },
+      { id: 's', title: 'Call', kind: 'step', detail: 'Clinic' },
+    ])
   })
 
   it('ignores missing prerequisites and does not loop on a cycle', () => {

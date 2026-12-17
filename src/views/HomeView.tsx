@@ -1,13 +1,19 @@
 import { useEffect, useState } from 'react'
 import { useGoals, type SyncStatus } from '../goals.tsx'
 import { SYNC_ATTENTION } from '../sync-once.ts'
-import { pickFeaturedGoal } from '../featured.ts'
+import {
+  featuredReason,
+  goalOrderLabel,
+  loadGoalOrder,
+  orderGoals,
+  saveGoalOrder,
+  type GoalOrder,
+} from '../goal-order.ts'
 import { goalCategories, type Nature, type Priority } from '../model.ts'
 import { FeaturedGoal } from '../components/FeaturedGoal.tsx'
 import { GoalCard } from '../components/GoalCard.tsx'
 import { GoalComposer } from '../components/GoalComposer.tsx'
 import { TextButton } from '../components/bits.tsx'
-import { groupBySource } from '../sources.ts'
 
 const PRIORITY_FILTERS: { id: Priority; label: string }[] = [
   { id: 'high', label: 'High' },
@@ -25,6 +31,7 @@ const NATURE_FILTERS: { id: Nature | 'unset'; label: string }[] = [
 export function GoalsView() {
   const { goals, syncStatus, syncMessage, syncSettings } = useGoals()
   const [filtersOpen, setFiltersOpen] = useState(false)
+  const [order, setOrder] = useState<GoalOrder>(() => loadGoalOrder())
   const [category, setCategory] = useState<string | null>(null)
   const [priority, setPriority] = useState<Priority | null>(null)
   const [nature, setNature] = useState<Nature | 'unset' | null>(null)
@@ -39,8 +46,9 @@ export function GoalsView() {
     if ((nature === 'practical' || nature === 'abstract') && goal.nature !== nature) return false
     return true
   })
-  const featured = pickFeaturedGoal(shown)
-  const sections = withUncategorized(groupBySource(featured ? shown.filter((goal) => goal.id !== featured.id) : shown))
+  const ordered = orderGoals(shown, order)
+  const featured = ordered[0] ?? null
+  const rest = ordered.slice(1)
   const activeLabels = [
     category === null ? null : category || 'Uncategorized',
     priority === null ? null : PRIORITY_FILTERS.find((item) => item.id === priority)?.label,
@@ -55,6 +63,11 @@ export function GoalsView() {
     setCategory(null)
     setPriority(null)
     setNature(null)
+  }
+
+  function chooseOrder(next: GoalOrder) {
+    setOrder(next)
+    saveGoalOrder(next)
   }
 
   return (
@@ -84,6 +97,22 @@ export function GoalsView() {
           <button type="button" className="text-[13px] text-white hover:text-white/75" onClick={clearFilters}>
             Clear
           </button>
+        </div>
+      ) : null}
+      {active.length > 0 ? (
+        <div className="mt-3 flex items-center gap-4" role="group" aria-label="Order goals">
+          {(['recent', 'priority'] as const).map((id) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={order === id}
+              data-testid={`goal-order-${id}`}
+              className={order === id ? 'text-[13px] text-white' : 'text-[13px] text-[#6f6f6f] hover:text-white'}
+              onClick={() => chooseOrder(id)}
+            >
+              {goalOrderLabel(id)}
+            </button>
+          ))}
         </div>
       ) : null}
       {active.length === 0 ? (
@@ -143,24 +172,15 @@ export function GoalsView() {
             </div>
           ) : (
             <>
-              {featured ? <FeaturedGoal goal={featured} /> : null}
-              {sections.length > 0 ? (
-                <div className="mt-16 grid gap-20">
-                  {sections.map((section) => (
-                    <section key={section.section.id}>
-                      {section.section.label ? (
-                        <h2 className="mb-8 text-[13px] text-[#6f6f6f]">{section.section.label}</h2>
-                      ) : null}
-                      <ul className="grid gap-16">
-                        {section.items.map((goal) => (
-                          <li key={goal.id}>
-                            <GoalCard goal={goal} />
-                          </li>
-                        ))}
-                      </ul>
-                    </section>
+              {featured ? <FeaturedGoal goal={featured} reason={featuredReason(order)} /> : null}
+              {rest.length > 0 ? (
+                <ul className="mt-12 grid gap-16">
+                  {rest.map((goal) => (
+                    <li key={goal.id}>
+                      <GoalCard goal={goal} />
+                    </li>
                   ))}
-                </div>
+                </ul>
               ) : null}
             </>
           )}
@@ -173,20 +193,6 @@ export function GoalsView() {
       </p>
     </div>
   )
-}
-
-function withUncategorized<T extends { category: string }>(
-  sections: { section: { id: string; label: string }; items: T[] }[],
-) {
-  const loose: T[] = []
-  const grouped: { section: { id: string; label: string }; items: T[] }[] = []
-  for (const section of sections) {
-    const categorized = section.items.filter((goal) => goal.category.trim() !== '')
-    loose.push(...section.items.filter((goal) => goal.category.trim() === ''))
-    if (categorized.length > 0) grouped.push({ section: section.section, items: categorized })
-  }
-  if (loose.length > 0) grouped.push({ section: { id: 'uncategorized', label: 'Uncategorized' }, items: loose })
-  return grouped
 }
 
 function FilterChip({

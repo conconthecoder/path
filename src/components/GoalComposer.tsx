@@ -11,11 +11,13 @@ export function GoalComposer({
   testId = 'new-goal',
   quiet = false,
   stay = false,
+  className = 'mt-16',
 }: {
   label?: string
   testId?: string
   quiet?: boolean
   stay?: boolean
+  className?: string
 }) {
   const { addGoal } = useGoals()
   const { navigate } = useRoute()
@@ -78,7 +80,7 @@ export function GoalComposer({
 
   if (!open) {
     return (
-      <div className="mt-16">
+      <div className={className}>
         <TextButton
           type="button"
           onClick={() => setOpen(true)}
@@ -92,7 +94,7 @@ export function GoalComposer({
   }
 
   return (
-    <form onSubmit={submit} className="mt-16 grid gap-8" data-testid="goal-form">
+    <form onSubmit={submit} className={`${className} grid gap-8`} data-testid="goal-form">
       <Field label="Goal" htmlFor={titleId}>
         <QuietInput
           id={titleId}

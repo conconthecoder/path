@@ -1,12 +1,15 @@
 import { useState, type FormEvent } from 'react'
 import { useGoals } from '../goals.tsx'
 import { LIMITS, dayItems, todayKey, todoChildren, type TodoItem } from '../model.ts'
+import { TODAY_PREVIEW, openTodoRoots } from '../now.ts'
 import { Check, QuietInput, TextButton } from './bits.tsx'
 
 export function TodayList() {
   const { days, addTodo, toggleTodo, removeTodo } = useGoals()
   const items = dayItems(days, todayKey())
-  const roots = items.filter((item) => !item.parentId || !items.some((other) => other.id === item.parentId))
+  const roots = openTodoRoots(items)
+  const [showAll, setShowAll] = useState(false)
+  const shown = showAll ? roots : roots.slice(0, TODAY_PREVIEW)
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set())
   const [draft, setDraft] = useState('')
   const [childDrafts, setChildDrafts] = useState<Record<string, string>>({})
@@ -28,9 +31,9 @@ export function TodayList() {
   return (
     <section aria-label="Today">
       <h2 className="text-[13px] text-[#9a9a9a]">Today</h2>
-      {roots.length === 0 ? <p className="mt-4 text-[15px] text-[#6f6f6f]">Nothing yet</p> : null}
-      <ul className="mt-2">
-        {roots.map((item) => (
+      {roots.length === 0 ? <p className="mt-2 text-[15px] text-[#6f6f6f]">Nothing yet</p> : null}
+      <ul className="mt-1">
+        {shown.map((item) => (
           <TodoRow
             key={item.id}
             item={item}
@@ -52,6 +55,17 @@ export function TodayList() {
           />
         ))}
       </ul>
+      {roots.length > TODAY_PREVIEW ? (
+        <button
+          type="button"
+          data-testid="today-expand"
+          aria-expanded={showAll}
+          className="mt-1 text-[14px] text-[#9a9a9a] hover:text-white"
+          onClick={() => setShowAll((value) => !value)}
+        >
+          {showAll ? 'Collapse' : 'Expand'}
+        </button>
+      ) : null}
       <form
         className="mt-3 flex items-center gap-6"
         onSubmit={(event: FormEvent) => {

@@ -1,14 +1,14 @@
 import { useEffect, useId, useState, type KeyboardEvent } from 'react'
 import { useGoals } from '../goals.tsx'
-import { effectiveStatus, nextStatus, type Goal, type Step, type StepStatus } from '../model.ts'
-import { addToNow, listFocusable, nowHierarchy, placedIds, promoteToPrimary, removeFromNow, swapNow } from '../now.ts'
+import { dayItems, effectiveStatus, nextStatus, todayKey, type Goal, type Step, type StepStatus, type TodoItem } from '../model.ts'
+import { addToNow, completedToday, listFocusable, nowHierarchy, placedIds, promoteToPrimary, removeFromNow, swapNow } from '../now.ts'
 import { GoalComposer } from '../components/GoalComposer.tsx'
 import { StepTree } from '../components/StepTree.tsx'
 import { TodayList } from '../components/TodayList.tsx'
 import { StatusMark, TextButton } from '../components/bits.tsx'
 
 export function NowView() {
-  const { goals, now, setNow, updateStep } = useGoals()
+  const { goals, now, days, setNow, updateStep } = useGoals()
   const [editing, setEditing] = useState<string | null>(null)
   const [swapFor, setSwapFor] = useState<string | null>(null)
 
@@ -35,8 +35,7 @@ export function NowView() {
 
   return (
     <div data-testid="now-view">
-      <TodayList />
-      <section className="mt-14" aria-label="Primary">
+      <section aria-label="Primary">
         <h2 className="text-[13px] text-[#9a9a9a]">Primary</h2>
         {primary ? (
           <PlacedStep
@@ -59,15 +58,15 @@ export function NowView() {
           />
         ) : (
           <>
-            <p className="mt-4 text-[15px] text-[#6f6f6f]">Empty</p>
+            <p className="mt-2 text-[15px] text-[#6f6f6f]">Empty</p>
             <AddSlot ready={ready} onPlace={(id) => place(id, 'primary')} />
           </>
         )}
       </section>
 
-      <section className="mt-14" aria-label="Secondary">
+      <section className="mt-8" aria-label="Secondary">
         <h2 className="text-[13px] text-[#9a9a9a]">Secondary</h2>
-        {secondary.length === 0 ? <p className="mt-4 text-[15px] text-[#6f6f6f]">Empty</p> : null}
+        {secondary.length === 0 ? <p className="mt-2 text-[15px] text-[#6f6f6f]">Empty</p> : null}
         <ul className="mt-1">
           {secondary.map((item) => (
             <li key={item.step.id}>
@@ -94,12 +93,34 @@ export function NowView() {
           ))}
         </ul>
         {secondary.length > 0 && secondaryOpen ? (
-          <p className="mt-4 text-[13px] text-[#6f6f6f]">Room for {3 - secondary.length} more</p>
+          <p className="mt-2 text-[13px] text-[#6f6f6f]">Room for {3 - secondary.length} more</p>
         ) : null}
         {secondaryOpen ? <AddSlot ready={ready} onPlace={(id) => place(id, 'secondary')} /> : null}
       </section>
-      <GoalComposer label="Add goal" testId="add-goal" quiet stay />
+      <div className="mt-8">
+        <TodayList />
+      </div>
+      <CompletedToday goals={goals} items={dayItems(days, todayKey())} />
+      <GoalComposer label="Add goal" testId="add-goal" quiet stay className="mt-8" />
     </div>
+  )
+}
+
+function CompletedToday({ goals, items }: { goals: readonly Goal[]; items: readonly TodoItem[] }) {
+  const rows = completedToday(goals, items)
+  return (
+    <section className="mt-8" aria-label="Completed today">
+      <h2 className="text-[13px] text-[#9a9a9a]">Completed today</h2>
+      {rows.length === 0 ? <p className="mt-2 text-[15px] text-[#6f6f6f]">Nothing yet</p> : null}
+      <ul className="mt-1">
+        {rows.map((row) => (
+          <li key={`${row.kind}-${row.id}`} className="flex min-h-9 items-baseline gap-3 text-[15px]">
+            <span className="text-[#8f8f8f] line-through decoration-white/30">{row.title}</span>
+            {row.detail ? <span className="text-[13px] text-[#6f6f6f]">{row.detail}</span> : null}
+          </li>
+        ))}
+      </ul>
+    </section>
   )
 }
 

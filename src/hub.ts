@@ -454,6 +454,43 @@ export function deleteStep(
   })
 }
 
+/** Put a goal’s steps back, including after Cancel on the goal page. */
+export function replaceGoalSteps(
+  state: HubState,
+  goalId: string,
+  steps: readonly Step[],
+  actor: string,
+  now = new Date(),
+): HubState {
+  const goal = requireGoal(state, goalId)
+  const by = resolveSource(actor)
+  const at = now.toISOString()
+  const settled = settleSteps(steps.map((step) => ({ ...step, dependsOn: [...step.dependsOn] })))
+  const nextIds = new Set(settled.map((step) => step.id))
+  let tombstones = state.tombstones
+  for (const step of goal.steps) {
+    if (!nextIds.has(step.id)) tombstones = putTombstone(tombstones, { id: step.id, kind: 'step', goalId: goal.id, at, by })
+  }
+  for (const id of nextIds) tombstones = dropTombstone(tombstones, 'step', id)
+  const unchanged =
+    goal.steps.length === settled.length &&
+    goal.steps.every((step, index) => {
+      const next = settled[index]
+      return next !== undefined && step.id === next.id && sameStepContent(step, next)
+    })
+  if (unchanged) return state
+  return commitChange(state, {
+    at,
+    actor: by,
+    action: 'upsert-step',
+    goalId: goal.id,
+    stepId: null,
+    summary: `Reverted steps on “${goal.title}”`,
+    goals: replaceGoal(state.goals, touchGoal(goal, by, at, settled)),
+    tombstones,
+  })
+}
+
 export function reorderGoalSteps(
   state: HubState,
   goalId: string,

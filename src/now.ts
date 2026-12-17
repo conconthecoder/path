@@ -1,4 +1,14 @@
-import { childrenOf, effectiveStatus, NOW_SECONDARY_LIMIT, type Goal, type NowBoard, type Step } from './model.ts'
+import {
+  childrenOf,
+  effectiveStatus,
+  NOW_SECONDARY_LIMIT,
+  todayKey,
+  todoChildren,
+  type Goal,
+  type NowBoard,
+  type Step,
+  type TodoItem,
+} from './model.ts'
 
 export type NowTreeNode = {
   id: string
@@ -151,6 +161,55 @@ export function removeFromNow(board: NowBoard, stepId: string): NowBoard {
 }
 
 type Slot = { kind: 'primary' } | { kind: 'secondary'; index: number }
+
+export const TODAY_PREVIEW = 3
+
+/** Open to-dos, with unfinished children of a finished parent lifted into the list. */
+export function openTodoRoots(items: readonly TodoItem[]): TodoItem[] {
+  const present = new Set(items.map((item) => item.id))
+  const roots = items.filter((item) => !item.parentId || !present.has(item.parentId))
+  const open: TodoItem[] = []
+  function collect(item: TodoItem) {
+    if (!item.done) {
+      open.push(item)
+      return
+    }
+    for (const child of todoChildren(items, item.id)) collect(child)
+  }
+  for (const root of roots) collect(root)
+  return open
+}
+
+export type FinishedItem = {
+  id: string
+  title: string
+  kind: 'todo' | 'step'
+  detail: string | null
+}
+
+export function finishedOn(iso: string, day: string): boolean {
+  const time = Date.parse(iso)
+  if (!Number.isFinite(time)) return false
+  return todayKey(new Date(time)) === day
+}
+
+/** To-dos and steps marked done on the local calendar day of `now`. */
+export function completedToday(goals: readonly Goal[], items: readonly TodoItem[], now = new Date()): FinishedItem[] {
+  const day = todayKey(now)
+  const rows: FinishedItem[] = []
+  for (const item of items) {
+    if (item.done && finishedOn(item.updatedAt, day)) rows.push({ id: item.id, title: item.title, kind: 'todo', detail: null })
+  }
+  for (const goal of goals) {
+    if (goal.archived) continue
+    for (const step of goal.steps) {
+      if (step.status === 'done' && finishedOn(step.updatedAt, day)) {
+        rows.push({ id: step.id, title: step.title, kind: 'step', detail: goal.title })
+      }
+    }
+  }
+  return rows
+}
 
 function slotOf(board: NowBoard, id: string): Slot | null {
   if (board.primary === id) return { kind: 'primary' }

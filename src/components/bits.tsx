@@ -138,7 +138,7 @@ export function Progress({ done, total }: { done: number; total: number }) {
         aria-valuemin={0}
         aria-valuemax={total}
         aria-valuenow={done}
-        aria-label={total === 0 ? 'No steps yet' : `${done} of ${total} steps`}
+        aria-label={`${done} of ${total} steps`}
         data-testid="progress"
       >
         <div
@@ -147,7 +147,7 @@ export function Progress({ done, total }: { done: number; total: number }) {
         />
       </div>
       <p className="shrink-0 text-[13px] text-[#9a9a9a] tabular-nums">
-        {total === 0 ? 'No steps' : `${done}/${total}`}
+        {`${done}/${total}`}
       </p>
     </div>
   )

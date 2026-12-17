@@ -68,9 +68,9 @@ export function DependencyNotes({ step, steps }: { step: Step; steps: readonly S
 
 export function StepOutline({ goal, showDeps }: { goal: Goal; showDeps: boolean }) {
   const roots = goal.steps.filter((step) => !step.parentId || !goal.steps.some((item) => item.id === step.parentId))
-  if (goal.steps.length === 0) return <p className="mt-4 text-[15px] text-[#9a9a9a]">No steps yet.</p>
+  if (goal.steps.length === 0) return <p className="mt-2 text-[15px] text-[#9a9a9a]">No steps yet.</p>
   return (
-    <ol className="mt-4" aria-label="Steps">
+    <ol className="mt-2" aria-label="Steps">
       {roots.map((step) => (
         <OutlineNode key={step.id} goal={goal} step={step} showDeps={showDeps} />
       ))}
@@ -171,7 +171,7 @@ export function StepList({
   const parentTitle = parentFor ? goal.steps.find((step) => step.id === parentFor)?.title : null
 
   return (
-    <section className={embedded ? 'mt-4' : 'mt-16'}>
+    <section className={embedded ? '' : 'mt-16'}>
       {embedded ? null : <h2 className="text-[13px] text-[#9a9a9a]">Steps</h2>}
       {goal.steps.length > 1 ? (
         <p className="mt-2 text-[13px] leading-relaxed text-[#9a9a9a]">
