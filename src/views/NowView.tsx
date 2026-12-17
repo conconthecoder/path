@@ -1,6 +1,7 @@
 import { useEffect, useId, useState, type KeyboardEvent } from 'react'
 import { useGoals } from '../goals.tsx'
 import { dayItems, effectiveStatus, nextStatus, todayKey, type Goal, type Step, type StepStatus, type TodoItem } from '../model.ts'
+import { CURRENT_MONEY } from '../money.ts'
 import { addToNow, completedToday, listFocusable, nowHierarchy, placedIds, promoteToPrimary, removeFromNow, swapNow } from '../now.ts'
 import { GoalComposer } from '../components/GoalComposer.tsx'
 import { StepTree } from '../components/StepTree.tsx'
@@ -35,6 +36,10 @@ export function NowView() {
 
   return (
     <div data-testid="now-view">
+      <p className="mb-8 flex items-baseline gap-3" data-testid="now-money">
+        <span className="text-[13px] text-[#9a9a9a]">Money</span>
+        <span className="text-[15px] text-white">${CURRENT_MONEY}</span>
+      </p>
       <section aria-label="Primary">
         <h2 className="text-[13px] text-[#9a9a9a]">Primary</h2>
         {primary ? (
