@@ -11,6 +11,7 @@ import {
   replaceHub,
   setGoalArchived,
   deleteTodo,
+  reorderTodos,
   setNowBoard,
   upsertTodo,
   setStepStatus,
@@ -397,5 +398,27 @@ describe('commit', () => {
     const newer = { ...state, now: { ...state.now, primary: 'c', updatedAt: '2026-12-06T00:00:00.000Z' } }
     expect(mergeHub(older, newer, state).now.primary).toBe('c')
     expect(mergeHub(newer, older, state).now.primary).toBe('c')
+  })
+
+  it('keeps an edited to-do in place, and a refresh merge does not adopt an untouched order', () => {
+    const date = '2026-12-16'
+    let base = upsertTodo(emptyHub(), { date, id: 'a', title: 'A' }, 'app', at('01'))
+    base = upsertTodo(base, { date, id: 'b', title: 'B' }, 'app', at('01'))
+    base = upsertTodo(base, { date, id: 'c', title: 'C' }, 'app', at('01'))
+    const renamed = upsertTodo(base, { date, id: 'b', title: 'B revised' }, 'app', at('02'))
+    expect(renamed.days[0]?.items.map((item) => item.id)).toEqual(['a', 'b', 'c'])
+    expect(renamed.days[0]?.items[1]?.title).toBe('B revised')
+    const undone = upsertTodo(upsertTodo(renamed, { date, id: 'a', done: true }, 'app', at('03')), { date, id: 'a', done: false }, 'app', at('04'))
+    expect(undone.days[0]?.items.map((item) => ({ id: item.id, done: item.done }))).toEqual([
+      { id: 'a', done: false },
+      { id: 'b', done: false },
+      { id: 'c', done: false },
+    ])
+    const reordered = reorderTodos(base, date, ['c', 'a', 'b'], 'app', at('03'))
+    expect(reordered.days[0]?.items.map((item) => item.id)).toEqual(['c', 'a', 'b'])
+    const remoteEdit = upsertTodo(base, { date, id: 'a', title: 'A2' }, 'mark', at('04'))
+    const merged = mergeHub(reordered, remoteEdit, base)
+    expect(merged.days[0]?.items.map((item) => item.id)).toEqual(['c', 'a', 'b'])
+    expect(merged.days[0]?.items.find((item) => item.id === 'a')?.title).toBe('A2')
   })
 })

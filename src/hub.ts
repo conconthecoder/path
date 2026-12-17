@@ -1,4 +1,16 @@
 import {
+  emptyMoney,
+  emptyUsage,
+  parseMoney,
+  parseUsage,
+  readAmount,
+  readPercent,
+  sameMoney,
+  type MoneyLedger,
+  type UsageBoard,
+  type UsageMeter,
+} from './money.ts'
+import {
   APP_SOURCE,
   BACKUP_APP,
   BACKUP_VERSION,
@@ -15,6 +27,7 @@ import {
   isAncestor,
   isIsoDate,
   moveItem,
+  orderItems,
   oneLine,
   parentWouldCycle,
   parseDocument,
@@ -97,6 +110,10 @@ export type HubState = {
   goals: Goal[]
   now: NowBoard
   days: TodoDay[]
+  /** Null when an older payload did not include Money. The app shows the defaults. */
+  money: MoneyLedger | null
+  /** Null when an older payload did not include Usage. The app shows Grok at 50%. */
+  usage: UsageBoard | null
   tombstones: Tombstone[]
   activity: Activity[]
 }
@@ -149,14 +166,17 @@ const ACTIONS = new Set<ActivityAction>([
 ])
 
 export function emptyHub(now = new Date(0)): HubState {
+  const at = now.toISOString()
   return {
     app: BACKUP_APP,
     version: BACKUP_VERSION,
     revision: 0,
-    updatedAt: now.toISOString(),
+    updatedAt: at,
     goals: [],
     now: emptyNow(),
     days: [],
+    money: emptyMoney(at),
+    usage: emptyUsage(at),
     tombstones: [],
     activity: [],
   }
@@ -186,6 +206,14 @@ export function parseHubState(data: unknown): HubState {
     throw new HubError(400, error instanceof Error ? error.message : 'State could not be read.')
   }
   assertWithinLimits(goals)
+  let money: MoneyLedger | null
+  let usage: UsageBoard | null
+  try {
+    money = parseMoney(record.money)
+    usage = parseUsage(record.usage)
+  } catch (error) {
+    throw new HubError(400, error instanceof Error ? error.message : 'State could not be read.')
+  }
   return {
     app: BACKUP_APP,
     version: BACKUP_VERSION,
@@ -194,6 +222,8 @@ export function parseHubState(data: unknown): HubState {
     goals,
     now: nowBoard,
     days,
+    money,
+    usage,
     tombstones: parseTombstones(record.tombstones),
     activity: parseActivity(record.activity),
   }
@@ -602,6 +632,64 @@ export function importGoals(
   })
 }
 
+export type MoneyPatch = {
+  cash?: number
+  online?: number
+  tentative?: number
+}
+
+export function setMoney(state: HubState, patch: MoneyPatch, actor: string, now = new Date()): HubState {
+  const by = resolveSource(actor)
+  const at = now.toISOString()
+  const current = state.money ?? emptyMoney(state.updatedAt, APP_SOURCE)
+  let next: MoneyLedger
+  try {
+    next = {
+      cash: patch.cash === undefined ? current.cash : readAmount(patch.cash, current.cash, 'Cash'),
+      online: patch.online === undefined ? current.online : readAmount(patch.online, current.online, 'Online'),
+      tentative: patch.tentative === undefined ? current.tentative : readAmount(patch.tentative, current.tentative, 'Tentative'),
+      updatedAt: at,
+      updatedBy: by,
+    }
+  } catch (error) {
+    throw new HubError(400, error instanceof Error ? error.message : 'Money could not be read.')
+  }
+  if (sameMoney(current, next)) return state
+  return { ...state, revision: state.revision + 1, updatedAt: at, money: next }
+}
+
+export function setUsageMeter(
+  state: HubState,
+  input: { id: string; label?: string; percent: number },
+  actor: string,
+  now = new Date(),
+): HubState {
+  const by = resolveSource(actor)
+  const at = now.toISOString()
+  const current = state.usage ?? emptyUsage(state.updatedAt, APP_SOURCE)
+  const id = input.id.trim().toLowerCase().replace(/\s+/g, '')
+  if (!/^[a-z0-9][a-z0-9:_-]{0,39}$/.test(id)) throw new HubError(400, 'Usage needs a short name.')
+  let percent: number
+  try {
+    percent = readPercent(input.percent)
+  } catch (error) {
+    throw new HubError(400, error instanceof Error ? error.message : 'Usage must be a percent.')
+  }
+  const existing = current.meters.find((meter) => meter.id === id)
+  const label = oneLine(input.label ?? existing?.label ?? (id === 'grok' ? 'Grok' : id), 40)
+  if (!label) throw new HubError(400, 'Usage needs a name.')
+  let meters: UsageMeter[]
+  if (existing) {
+    if (existing.percent === percent && existing.label === label) return state
+    meters = current.meters.map((meter) => (meter.id === id ? { id, label, percent } : meter))
+  } else {
+    if (current.meters.length >= 8) throw new HubError(400, 'Usage can’t hold more.')
+    meters = [...current.meters, { id, label, percent }]
+  }
+  const usage: UsageBoard = { meters, updatedAt: at, updatedBy: by }
+  return { ...state, revision: state.revision + 1, updatedAt: at, usage }
+}
+
 export function setNowBoard(state: HubState, board: NowBoard, actor: string, now = new Date()): HubState {
   const by = resolveSource(actor)
   const at = now.toISOString()
@@ -674,6 +762,23 @@ export function upsertTodo(state: HubState, input: TodoInput, actor: string, now
   )
 }
 
+/** Reorder a day's items without rewriting the ones that stayed still. */
+export function reorderTodos(
+  state: HubState,
+  date: string,
+  orderedIds: readonly string[],
+  actor: string,
+  now = new Date(),
+): HubState {
+  if (!isIsoDate(date)) throw new HubError(400, 'A to-do needs a real date.')
+  const by = resolveSource(actor)
+  const at = now.toISOString()
+  const items = dayItems(state.days, date)
+  const next = orderItems(items, orderedIds)
+  if (next.length === items.length && next.every((item, index) => item === items[index])) return state
+  return writeDay(state, date, next, by, at, 'Reordered the list', 'upsert-todo')
+}
+
 export function deleteTodo(state: HubState, id: string, actor: string, now = new Date()): HubState {
   const by = resolveSource(actor)
   const at = now.toISOString()
@@ -707,6 +812,8 @@ export function replaceHub(current: HubState, incoming: HubState, now = new Date
     revision: current.revision,
     now: pruneNow(incoming.now ?? emptyNow(), incoming.goals),
     days: incoming.days ?? [],
+    money: incoming.money ?? current.money,
+    usage: incoming.usage ?? current.usage,
     tombstones: incoming.tombstones.slice(-TOMBSTONE_LIMIT),
     activity: incoming.activity.slice(-ACTIVITY_LIMIT),
   }
@@ -718,7 +825,7 @@ export function mergeHub(local: HubState, remote: HubState, base: HubState | nul
   const tombstones = mergeTombstones(local.tombstones, remote.tombstones)
   const goals = mergeGoals(local.goals, remote.goals, base?.goals, tombstones)
   assertWithinLimits(goals)
-  const days = mergeDays(local.days ?? [], remote.days ?? [], tombstones)
+  const days = mergeDays(local.days ?? [], remote.days ?? [], tombstones, base?.days)
   const kept = liveTombstones(tombstones, goals, days).slice(-TOMBSTONE_LIMIT)
   return {
     app: BACKUP_APP,
@@ -728,6 +835,8 @@ export function mergeHub(local: HubState, remote: HubState, base: HubState | nul
     goals,
     now: mergeNow(local.now ?? emptyNow(), remote.now ?? emptyNow(), goals),
     days,
+    money: mergeStamp(local.money ?? null, remote.money ?? null),
+    usage: mergeStamp(local.usage ?? null, remote.usage ?? null),
     tombstones: kept,
     activity: mergeActivity(local.activity, remote.activity),
   }
@@ -817,6 +926,14 @@ function commitChange(
     tombstones: (change.tombstones ?? state.tombstones).slice(-TOMBSTONE_LIMIT),
     activity: [...state.activity, entry].slice(-ACTIVITY_LIMIT),
   }
+}
+
+function mergeStamp<T extends { updatedAt: string; updatedBy: string }>(local: T | null, remote: T | null): T | null {
+  if (!local) return remote
+  if (!remote) return local
+  if (local.updatedAt > remote.updatedAt) return local
+  if (remote.updatedAt > local.updatedAt) return remote
+  return local.updatedBy > remote.updatedBy ? local : remote
 }
 
 function mergeNow(local: NowBoard, remote: NowBoard, goals: readonly Goal[]): NowBoard {
@@ -1131,16 +1248,19 @@ function settleImportedDays(days: readonly TodoDay[]): TodoDay[] {
   return next.slice(-TODO_DAY_LIMIT)
 }
 
-function mergeDays(local: readonly TodoDay[], remote: readonly TodoDay[], tombstones: readonly Tombstone[]): TodoDay[] {
+function mergeDays(
+  local: readonly TodoDay[],
+  remote: readonly TodoDay[],
+  tombstones: readonly Tombstone[],
+  base: readonly TodoDay[] | undefined,
+): TodoDay[] {
   const dates = new Set([...local, ...remote].map((day) => day.date))
   const days: TodoDay[] = []
   for (const date of [...dates].sort()) {
     const left = local.find((day) => day.date === date)?.items ?? []
     const right = remote.find((day) => day.date === date)?.items ?? []
-    const ids: string[] = []
-    for (const item of [...right, ...left]) {
-      if (!ids.includes(item.id)) ids.push(item.id)
-    }
+    const prior = base?.find((day) => day.date === date)?.items
+    const ids = mergeItemOrder(left, right, prior)
     const items: TodoItem[] = []
     for (const id of ids) {
       const tomb = tombstones.find((entry) => entry.kind === 'todo' && entry.id === id)
@@ -1158,6 +1278,30 @@ function mergeDays(local: readonly TodoDay[], remote: readonly TodoDay[], tombst
     if (settled.length > 0) days.push({ date, items: settled })
   }
   return days.slice(-TODO_DAY_LIMIT)
+}
+
+/** Keep the order from the side that actually moved items. An edit alone does not reshuffle. */
+function mergeItemOrder(local: readonly TodoItem[], remote: readonly TodoItem[], base: readonly TodoItem[] | undefined): string[] {
+  const localIds = local.map((item) => item.id)
+  const remoteIds = remote.map((item) => item.id)
+  const localChanged = base ? idOrderChanged(localIds, base.map((item) => item.id)) : false
+  const remoteChanged = base ? idOrderChanged(remoteIds, base.map((item) => item.id)) : false
+  const preferred = localChanged && !remoteChanged ? localIds : remoteIds
+  const fallback = preferred === localIds ? remoteIds : localIds
+  const seen = new Set<string>()
+  const order: string[] = []
+  for (const id of [...preferred, ...fallback]) {
+    if (seen.has(id)) continue
+    seen.add(id)
+    order.push(id)
+  }
+  return order
+}
+
+function idOrderChanged(current: readonly string[], base: readonly string[]): boolean {
+  const baseShared = base.filter((id) => current.includes(id))
+  const currentShared = current.filter((id) => base.includes(id))
+  return currentShared.join('\0') !== baseShared.join('\0')
 }
 
 function normalizeParent(steps: readonly Step[], stepId: string, parentId: string | null): string | null {
@@ -1385,7 +1529,15 @@ function objectRecord(value: unknown, message: string): Record<string, unknown> 
 }
 
 function pack(state: HubState): unknown {
-  return { goals: state.goals, now: state.now, days: state.days, tombstones: state.tombstones, activity: state.activity }
+  return {
+    goals: state.goals,
+    now: state.now,
+    days: state.days,
+    money: state.money,
+    usage: state.usage,
+    tombstones: state.tombstones,
+    activity: state.activity,
+  }
 }
 
 function stable(value: unknown): string {

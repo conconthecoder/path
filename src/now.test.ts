@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { emptyNow, pruneNow, type Goal, type NowBoard, type Step, type TodoItem } from './model.ts'
+import { emptyNow, orderItems, pruneNow, type Goal, type NowBoard, type Step, type TodoItem } from './model.ts'
 import {
   TODAY_PREVIEW,
   addToNow,
@@ -243,6 +243,24 @@ describe('Now hierarchy', () => {
     expect(TODAY_PREVIEW).toBe(3)
   })
 
+  it('keeps an edited or refreshed list in place', () => {
+    const items = [
+      todo({ id: 'a', title: 'A' }),
+      todo({ id: 'b', title: 'B' }),
+      todo({ id: 'c', title: 'C' }),
+    ]
+    const renamed = items.map((item) => (item.id === 'b' ? { ...item, title: 'B revised', updatedAt: '2026-12-16T01:00:00.000Z' } : item))
+    expect(orderItems(renamed, ['a', 'b', 'c']).map((item) => item.id)).toEqual(['a', 'b', 'c'])
+    expect(orderItems(renamed, ['a', 'b', 'c'])[1]?.title).toBe('B revised')
+    expect(orderItems([{ ...items[2]!, title: 'C' }, items[0]!, items[1]!], ['a', 'b', 'c']).map((item) => item.id)).toEqual(['a', 'b', 'c'])
+    const undone = orderItems(
+      items.map((item) => (item.id === 'a' ? { ...item, done: false } : item)),
+      ['a', 'b', 'c'],
+    )
+    expect(undone.map((item) => item.id)).toEqual(['a', 'b', 'c'])
+    expect(undone[0]?.done).toBe(false)
+  })
+
   it('lists to-dos and steps finished on this local day', () => {
     const now = new Date(2026, 11, 16, 15, 0, 0)
     const today = now.toISOString()
@@ -262,8 +280,8 @@ describe('Now hierarchy', () => {
       ],
     })
     expect(completedToday([clinic], items, now)).toEqual([
-      { id: 'done', title: 'Done', kind: 'todo', detail: null },
-      { id: 's', title: 'Call', kind: 'step', detail: 'Clinic' },
+      { id: 'done', title: 'Done', kind: 'todo', detail: null, goalId: null },
+      { id: 's', title: 'Call', kind: 'step', detail: 'Clinic', goalId: 'g' },
     ])
   })
 

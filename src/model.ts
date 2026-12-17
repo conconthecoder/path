@@ -626,6 +626,27 @@ export function displayPositions(steps: readonly Step[]): Map<string, { x: numbe
   return positions
 }
 
+/**
+ * Put `orderedIds` into the slots those ids already occupy.
+ * Everything else stays where it is, so an edit or a refresh does not jump the list.
+ */
+export function orderItems<T extends { id: string }>(items: readonly T[], orderedIds: readonly string[]): T[] {
+  const wanted = new Set(orderedIds)
+  const queue: T[] = []
+  for (const id of orderedIds) {
+    const item = items.find((entry) => entry.id === id)
+    if (item && !queue.includes(item)) queue.push(item)
+  }
+  if (queue.length === 0) return items.slice()
+  let index = 0
+  return items.map((item) => {
+    if (!wanted.has(item.id)) return item
+    const next = queue[index]
+    index += 1
+    return next ?? item
+  })
+}
+
 export function moveItem<T>(items: readonly T[], from: number, to: number): readonly T[] {
   if (from === to || from < 0 || to < 0 || from >= items.length || to >= items.length) return items
   const next = items.slice()

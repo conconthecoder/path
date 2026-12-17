@@ -19,22 +19,30 @@ import {
   importGoals,
   placeGoalSteps,
   reorderGoalSteps,
+  reorderTodos,
   sameHubContent,
+  setMoney as writeMoney,
   setNowBoard,
+  setUsageMeter,
+  type MoneyPatch,
   upsertGoal,
   upsertStep,
   upsertTodo,
   type Activity,
   type HubState,
 } from './hub.ts'
+import { type MoneyLedger, type UsageBoard } from './money.ts'
 import {
   CapacityError,
   GRAPH,
   assertGoalCapacity,
   assertStepCapacity,
   createStep,
+  dayItems,
   emptyNow,
+  orderItems,
   pruneNow,
+  todayKey,
   withDependency,
   withoutDependency,
   type Goal,
@@ -73,6 +81,8 @@ type Local = {
   goals: Goal[]
   now: NowBoard
   days: TodoDay[]
+  money: MoneyLedger | null
+  usage: UsageBoard | null
   revision: number
   tombstones: SyncMeta['tombstones']
   activity: Activity[]
@@ -83,6 +93,8 @@ type Store = {
   goals: Goal[]
   now: NowBoard
   days: TodoDay[]
+  money: MoneyLedger | null
+  usage: UsageBoard | null
   activity: Activity[]
   saveMessage: string | null
   syncStatus: SyncStatus
@@ -104,6 +116,8 @@ type Store = {
     patch: Partial<Pick<Goal, 'title' | 'why' | 'targetDate' | 'archived' | 'category' | 'priority' | 'nature'>>,
   ) => void
   setNow: (board: NowBoard) => void
+  setMoney: (patch: MoneyPatch) => void
+  setUsage: (id: string, percent: number) => void
   deleteGoal: (id: string) => void
   addStep: (goalId: string, title: string, parentId?: string | null) => void
   updateStep: (
@@ -121,8 +135,11 @@ type Store = {
   moveStep: (goalId: string, from: number, to: number) => void
   replaceGoals: (goals: Goal[], board?: NowBoard, days?: TodoDay[]) => void
   addTodo: (title: string, parentId?: string | null) => void
+  updateTodo: (id: string, title: string) => void
   toggleTodo: (id: string, done: boolean) => void
   removeTodo: (id: string) => void
+  reorderTodos: (orderedIds: readonly string[]) => void
+  refreshTodos: () => void
 }
 
 const GoalsContext = createContext<Store | null>(null)
@@ -137,11 +154,13 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
   const [initial] = useState(loadState)
   const [local, setLocal] = useState<Local>(() =>
     initial.kind === 'corrupt'
-      ? { goals: [], now: emptyNow(), days: [], revision: 0, tombstones: [], activity: [], base: null }
+      ? { goals: [], now: emptyNow(), days: [], money: null, usage: null, revision: 0, tombstones: [], activity: [], base: null }
       : {
           goals: initial.goals,
           now: initial.now,
           days: initial.days,
+          money: initial.money,
+          usage: initial.usage,
           revision: initial.meta.revision,
           tombstones: initial.meta.tombstones,
           activity: initial.meta.activity,
@@ -163,6 +182,7 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
   const [fileNotice, setFileNotice] = useState<string | null>(null)
   const [fileReady, setFileReady] = useState(false)
   const localRef = useRef(local)
+  const orderLock = useRef<readonly string[] | null>(null)
   const settingsRef = useRef(settings)
   const fileHandle = useRef<LinkedHandle | null>(null)
   const filePermission = useRef<FilePermission>('prompt')
@@ -186,7 +206,17 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
     } catch {
       // If storage is blocked, continue in memory.
     }
-    const cleared: Local = { goals: [], now: emptyNow(), days: [], revision: 0, tombstones: [], activity: [], base: null }
+    const cleared: Local = {
+      goals: [],
+      now: emptyNow(),
+      days: [],
+      money: null,
+      usage: null,
+      revision: 0,
+      tombstones: [],
+      activity: [],
+      base: null,
+    }
     origin.current = 'load'
     localRef.current = cleared
     setCorrupt(null)
@@ -210,6 +240,8 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
       goals: next.goals,
       now: next.now,
       days: next.days,
+      money: next.money,
+      usage: next.usage,
       revision: current.revision,
       tombstones: next.tombstones,
       activity: next.activity,
@@ -222,18 +254,23 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
 
   const applyHub = useCallback((state: HubState, base: HubState | null) => {
     const current = localRef.current
+    const locked = orderLock.current
+    orderLock.current = null
+    const incoming = locked ? { ...state, days: lockToday(state.days, locked) } : state
     const unchanged =
-      current.revision === state.revision &&
-      current.base?.revision === state.revision &&
-      sameHubContent(toHub(current), state)
+      current.revision === incoming.revision &&
+      current.base?.revision === incoming.revision &&
+      sameHubContent(toHub(current), incoming)
     if (unchanged) return
     const stored: Local = {
-      goals: state.goals,
-      now: state.now,
-      days: state.days,
-      revision: state.revision,
-      tombstones: state.tombstones,
-      activity: state.activity,
+      goals: incoming.goals,
+      now: incoming.now,
+      days: incoming.days,
+      money: incoming.money ?? current.money,
+      usage: incoming.usage ?? current.usage,
+      revision: incoming.revision,
+      tombstones: incoming.tombstones,
+      activity: incoming.activity,
       base,
     }
     origin.current = 'sync'
@@ -245,6 +282,7 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
     const halt = (problem: SyncProblem) => {
       haltedRef.current = true
       queued.current = false
+      orderLock.current = null
       setHalted(true)
       setSyncProblem(problem)
       setSyncStatus('error')
@@ -261,6 +299,7 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
       if (haltedRef.current) return
       const active = settingsRef.current
       if (!active.token) {
+        orderLock.current = null
         setSyncStatus('local')
         setSyncMessage(null)
         setSyncProblem(null)
@@ -372,6 +411,8 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
         decision.state.goals,
       ),
       days: decision.state.days,
+      money: decision.state.money ?? current.money,
+      usage: decision.state.usage ?? current.usage,
       revision: current.revision,
       tombstones: decision.state.tombstones,
       activity: decision.state.activity,
@@ -441,6 +482,8 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
         base: local.base,
       },
       local.days,
+      local.money,
+      local.usage,
     )
     setSaveMessage(result.ok ? null : result.message)
     if (origin.current === 'user') {
@@ -644,6 +687,20 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
     [commit],
   )
 
+  const setMoney = useCallback(
+    (patch: MoneyPatch) => {
+      commit((state) => writeMoney(state, patch, 'app'), false)
+    },
+    [commit],
+  )
+
+  const setUsage = useCallback(
+    (id: string, percent: number) => {
+      commit((state) => setUsageMeter(state, { id, percent }, 'app'), false)
+    },
+    [commit],
+  )
+
   const deleteGoal = useCallback(
     (id: string) => {
       commit((state) => removeGoal(state, id, 'app'), false)
@@ -805,6 +862,13 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
     [commit],
   )
 
+  const updateTodo = useCallback(
+    (id: string, title: string) => {
+      commit((state) => upsertTodo(state, { id, title }, 'app'), false)
+    },
+    [commit],
+  )
+
   const toggleTodo = useCallback(
     (id: string, done: boolean) => {
       commit((state) => upsertTodo(state, { id, done }, 'app'), false)
@@ -819,11 +883,29 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
     [commit],
   )
 
+  const reorderDay = useCallback(
+    (orderedIds: readonly string[]) => {
+      commit((state) => reorderTodos(state, todayKey(), orderedIds, 'app'), false)
+    },
+    [commit],
+  )
+
+  const refreshTodos = useCallback(() => {
+    orderLock.current = dayItems(localRef.current.days, todayKey()).map((item) => item.id)
+    if (haltedRef.current) {
+      retrySyncRef.current()
+      return
+    }
+    void runSync()
+  }, [runSync])
+
   const value = useMemo<Store>(
     () => ({
       goals: local.goals,
       now: local.now,
       days: local.days,
+      money: local.money,
+      usage: local.usage,
       activity: local.activity,
       saveMessage,
       syncStatus: !desktopReady ? 'syncing' : settings.token ? syncStatus : 'local',
@@ -842,6 +924,8 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
       addGoal,
       updateGoal,
       setNow,
+      setMoney,
+      setUsage,
       deleteGoal,
       addStep,
       updateStep,
@@ -855,13 +939,18 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
       moveStep,
       replaceGoals,
       addTodo,
+      updateTodo,
       toggleTodo,
       removeTodo,
+      reorderTodos: reorderDay,
+      refreshTodos,
     }),
     [
       local.goals,
       local.now,
       local.days,
+      local.money,
+      local.usage,
       local.activity,
       saveMessage,
       desktopReady,
@@ -881,6 +970,8 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
       addGoal,
       updateGoal,
       setNow,
+      setMoney,
+      setUsage,
       deleteGoal,
       addStep,
       updateStep,
@@ -894,8 +985,11 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
       moveStep,
       replaceGoals,
       addTodo,
+      updateTodo,
       toggleTodo,
       removeTodo,
+      reorderDay,
+      refreshTodos,
     ],
   )
 
@@ -912,6 +1006,8 @@ function toHub(local: Local): HubState {
     goals: local.goals,
     now: local.now,
     days: local.days,
+    money: local.money,
+    usage: local.usage,
     tombstones: local.tombstones,
     activity: local.activity,
   }
@@ -936,9 +1032,20 @@ function snapshotFrom(local: Local): HubState {
     goals: local.goals,
     now: local.now,
     days: local.days,
+    money: local.money,
+    usage: local.usage,
     tombstones: local.tombstones,
     activity: local.activity,
   }
+}
+
+function lockToday(days: readonly TodoDay[], order: readonly string[]): TodoDay[] {
+  const date = todayKey()
+  const items = dayItems(days, date)
+  if (items.length === 0 || order.length === 0) return days.slice()
+  const next = orderItems(items, order)
+  if (next.every((item, index) => item === items[index])) return days.slice()
+  return days.map((day) => (day.date === date ? { ...day, items: next } : day))
 }
 
 function placeNewStep(steps: Goal['steps'], step: Goal['steps'][number]): Goal['steps'][number] {

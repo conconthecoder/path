@@ -1,17 +1,30 @@
 import { useEffect, useId, useState, type KeyboardEvent } from 'react'
 import { useGoals } from '../goals.tsx'
 import { dayItems, effectiveStatus, nextStatus, todayKey, type Goal, type Step, type StepStatus, type TodoItem } from '../model.ts'
-import { CURRENT_MONEY } from '../money.ts'
-import { addToNow, completedToday, listFocusable, nowHierarchy, placedIds, promoteToPrimary, removeFromNow, swapNow } from '../now.ts'
+import { formatDollars, shownMoney, shownUsage } from '../money.ts'
+import { SLICE_LIMIT } from '../tree-slice.ts'
+import {
+  addToNow,
+  completedToday,
+  isFocusable,
+  nowHierarchy,
+  placedIds,
+  promoteToPrimary,
+  removeFromNow,
+  swapNow,
+  type FinishedItem,
+} from '../now.ts'
 import { GoalComposer } from '../components/GoalComposer.tsx'
+import { StepSlice } from '../components/StepSlice.tsx'
 import { StepTree } from '../components/StepTree.tsx'
 import { TodayList } from '../components/TodayList.tsx'
 import { StatusMark, TextButton } from '../components/bits.tsx'
 
 export function NowView() {
-  const { goals, now, days, setNow, updateStep } = useGoals()
+  const { goals, now, days, setNow, updateStep, toggleTodo } = useGoals()
   const [editing, setEditing] = useState<string | null>(null)
   const [swapFor, setSwapFor] = useState<string | null>(null)
+  const [adding, setAdding] = useState<'primary' | 'secondary' | null>(null)
 
   useEffect(() => {
     document.title = 'Now · Path'
@@ -19,14 +32,13 @@ export function NowView() {
 
   const primary = locate(goals, now.primary)
   const secondary = now.secondary.map((id) => locate(goals, id)).filter((item): item is Placed => item !== null)
-  const taken = placedIds(now)
-  const ready = listFocusable(goals).filter((item) => !taken.has(item.step.id))
   const secondaryOpen = now.secondary.length < 3
 
   function place(stepId: string, slot: 'primary' | 'secondary') {
     setNow(addToNow(now, stepId, slot))
     setSwapFor(null)
     setEditing(null)
+    setAdding(null)
   }
 
   function toggleEdit(id: string) {
@@ -36,12 +48,22 @@ export function NowView() {
 
   return (
     <div data-testid="now-view">
-      <p className="mb-8 flex items-baseline gap-3" data-testid="now-money">
-        <span className="text-[13px] text-[#9a9a9a]">Money</span>
-        <span className="text-[15px] text-white">${CURRENT_MONEY}</span>
-      </p>
+      <LedgerBar />
       <section aria-label="Primary">
-        <h2 className="text-[13px] text-[#9a9a9a]">Primary</h2>
+        <div className="flex items-baseline justify-between gap-4">
+          <h2 className="text-[13px] text-[#9a9a9a]">Primary</h2>
+          {primary ? null : (
+            <button
+              type="button"
+              data-testid="add-step-primary"
+              aria-expanded={adding === 'primary'}
+              onClick={() => setAdding((current) => (current === 'primary' ? null : 'primary'))}
+              className="text-[15px] text-[#cfcfcf] hover:text-white"
+            >
+              + Add step
+            </button>
+          )}
+        </div>
         {primary ? (
           <PlacedStep
             item={primary}
@@ -60,18 +82,26 @@ export function NowView() {
               setNow(swapNow(now, primary.step.id, otherId))
               setSwapFor(null)
             }}
-          />
-        ) : (
-          <>
-            <p className="mt-2 text-[15px] text-[#6f6f6f]">Empty</p>
-            <AddSlot ready={ready} onPlace={(id) => place(id, 'primary')} />
-          </>
-        )}
+            />
+        ) : null}
+        {adding === 'primary' ? <AddPanel onPlace={(id) => place(id, 'primary')} /> : null}
       </section>
 
       <section className="mt-8" aria-label="Secondary">
-        <h2 className="text-[13px] text-[#9a9a9a]">Secondary</h2>
-        {secondary.length === 0 ? <p className="mt-2 text-[15px] text-[#6f6f6f]">Empty</p> : null}
+        <div className="flex items-baseline justify-between gap-4">
+          <h2 className="text-[13px] text-[#9a9a9a]">Secondary</h2>
+          {secondaryOpen ? (
+            <button
+              type="button"
+              data-testid="add-step-secondary"
+              aria-expanded={adding === 'secondary'}
+              onClick={() => setAdding((current) => (current === 'secondary' ? null : 'secondary'))}
+              className="text-[15px] text-[#cfcfcf] hover:text-white"
+            >
+              + Add step
+            </button>
+          ) : null}
+        </div>
         <ul className="mt-1">
           {secondary.map((item) => (
             <li key={item.step.id}>
@@ -97,21 +127,30 @@ export function NowView() {
             </li>
           ))}
         </ul>
-        {secondary.length > 0 && secondaryOpen ? (
-          <p className="mt-2 text-[13px] text-[#6f6f6f]">Room for {3 - secondary.length} more</p>
-        ) : null}
-        {secondaryOpen ? <AddSlot ready={ready} onPlace={(id) => place(id, 'secondary')} /> : null}
+        {adding === 'secondary' ? <AddPanel onPlace={(id) => place(id, 'secondary')} /> : null}
       </section>
-      <div className="mt-8">
-        <TodayList />
-      </div>
-      <CompletedToday goals={goals} items={dayItems(days, todayKey())} />
+      {adding ? null : (
+        <div className="mt-8">
+          <TodayList />
+        </div>
+      )}
+      <CompletedToday goals={goals} items={dayItems(days, todayKey())} onUndoTodo={(id) => toggleTodo(id, false)} onUndoStep={(goalId, stepId) => updateStep(goalId, stepId, { status: 'not-started' })} />
       <GoalComposer label="Add goal" testId="add-goal" quiet stay className="mt-8" />
     </div>
   )
 }
 
-function CompletedToday({ goals, items }: { goals: readonly Goal[]; items: readonly TodoItem[] }) {
+function CompletedToday({
+  goals,
+  items,
+  onUndoTodo,
+  onUndoStep,
+}: {
+  goals: readonly Goal[]
+  items: readonly TodoItem[]
+  onUndoTodo: (id: string) => void
+  onUndoStep: (goalId: string, stepId: string) => void
+}) {
   const rows = completedToday(goals, items)
   return (
     <section className="mt-8" aria-label="Completed today">
@@ -119,14 +158,28 @@ function CompletedToday({ goals, items }: { goals: readonly Goal[]; items: reado
       {rows.length === 0 ? <p className="mt-2 text-[15px] text-[#6f6f6f]">Nothing yet</p> : null}
       <ul className="mt-1">
         {rows.map((row) => (
-          <li key={`${row.kind}-${row.id}`} className="flex min-h-9 items-baseline gap-3 text-[15px]">
-            <span className="text-[#8f8f8f] line-through decoration-white/30">{row.title}</span>
-            {row.detail ? <span className="text-[13px] text-[#6f6f6f]">{row.detail}</span> : null}
+          <li key={`${row.kind}-${row.id}`} className="flex min-h-9 items-baseline justify-between gap-3 text-[15px]">
+            <span className="min-w-0">
+              <span className="text-[#8f8f8f] line-through decoration-white/30">{row.title}</span>
+              {row.detail ? <span className="ml-3 text-[13px] text-[#6f6f6f]">{row.detail}</span> : null}
+            </span>
+            <button
+              type="button"
+              onClick={() => undoFinished(row, onUndoTodo, onUndoStep)}
+              className="shrink-0 text-[13px] text-[#9a9a9a] hover:text-white"
+            >
+              Undo
+            </button>
           </li>
         ))}
       </ul>
     </section>
   )
+}
+
+function undoFinished(row: FinishedItem, onUndoTodo: (id: string) => void, onUndoStep: (goalId: string, stepId: string) => void) {
+  if (row.kind === 'todo') onUndoTodo(row.id)
+  else if (row.goalId) onUndoStep(row.goalId, row.id)
 }
 
 type Placed = { goal: Goal; step: Step }
@@ -240,40 +293,143 @@ function PlacedStep({
   )
 }
 
-function AddSlot({
-  ready,
-  onPlace,
-}: {
-  ready: { goal: Goal; step: Step }[]
-  onPlace: (stepId: string) => void
-}) {
-  const [open, setOpen] = useState(false)
-  if (ready.length === 0) {
-    return <p className="mt-4 text-[15px] text-[#6f6f6f]">No in-progress or unblocked steps to add.</p>
-  }
+function AddPanel({ onPlace }: { onPlace: (stepId: string) => void }) {
+  const { goals, now } = useGoals()
+  const taken = placedIds(now)
+  const active = goals.filter(
+    (goal) => !goal.archived && goal.steps.some((step) => isFocusable(goal, step) && !taken.has(step.id)),
+  )
+  const [limit, setLimit] = useState(SLICE_LIMIT)
+  const shown = active.slice(0, limit)
   return (
-    <div className="mt-3">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
-        className="inline-flex min-h-11 items-center text-[15px] text-[#cfcfcf] hover:text-white"
-      >
-        Add a step
-      </button>
-      {open ? (
-        <ul className="mt-2 grid gap-4">
-          {ready.map(({ goal, step }) => (
-            <li key={step.id}>
-              <button type="button" onClick={() => onPlace(step.id)} className="block py-1 text-left">
-                <span className="block text-[12px] text-[#6f6f6f]">{goal.title}</span>
-                <span className="mt-1 block text-[16px] leading-snug text-white">{step.title}</span>
-              </button>
+    <div className="mt-4" data-testid="add-step-panel">
+      {shown.length === 0 ? (
+        <p className="text-[13px] text-[#6f6f6f]">No steps to add.</p>
+      ) : (
+        <ul className="grid gap-5">
+          {shown.map((goal) => (
+            <li key={goal.id}>
+              <p className="text-[12px] text-[#8a8a8a]">{goal.title}</p>
+              <StepSlice
+                steps={goal.steps}
+                onPick={onPlace}
+                pickable={(step) => isFocusable(goal, step) && !taken.has(step.id)}
+              />
             </li>
           ))}
         </ul>
+      )}
+      {active.length > shown.length ? (
+        <button type="button" className="mt-3 text-[13px] text-[#6f6f6f] hover:text-white" onClick={() => setLimit(active.length)}>
+          +{active.length - shown.length} more
+        </button>
       ) : null}
+      <div className="orphan-rise mt-8">
+        <TodayList />
+      </div>
     </div>
+  )
+}
+
+function LedgerBar() {
+  const { money, usage, setMoney, setUsage } = useGoals()
+  const shown = shownMoney(money)
+  const meters = shownUsage(usage).meters
+  return (
+    <div className="mb-8 flex flex-wrap items-baseline gap-x-6 gap-y-2">
+      <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1" data-testid="now-money">
+        <span className="text-[13px] text-[#9a9a9a]">Money</span>
+        <AmountField label="Online" value={shown.online} onCommit={(online) => setMoney({ online })} />
+        <AmountField label="Cash" value={shown.cash} onCommit={(cash) => setMoney({ cash })} />
+        <AmountField label="Tentative" value={shown.tentative} onCommit={(tentative) => setMoney({ tentative })} />
+      </p>
+      <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1" data-testid="now-usage">
+        <span className="text-[13px] text-[#9a9a9a]">Usage</span>
+        {meters.map((meter) => (
+          <PercentField key={meter.id} label={meter.label} value={meter.percent} onCommit={(percent) => setUsage(meter.id, percent)} />
+        ))}
+      </p>
+    </div>
+  )
+}
+
+function AmountField({ label, value, onCommit }: { label: string; value: number; onCommit: (value: number) => void }) {
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState('')
+  function commit() {
+    const next = Number(draft)
+    if (draft.trim() !== '' && Number.isFinite(next)) onCommit(next)
+    setEditing(false)
+  }
+  if (editing) {
+    return (
+      <label className="inline-flex items-baseline gap-1 text-[15px] text-white">
+        <span className="text-[13px] text-[#9a9a9a]">{label}</span>
+        <span>$</span>
+        <input
+          autoFocus
+          inputMode="decimal"
+          aria-label={label}
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          onBlur={commit}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault()
+              commit()
+            }
+            if (event.key === 'Escape') setEditing(false)
+          }}
+          className="w-16 border-0 border-b border-white/30 bg-transparent text-[15px] text-white outline-none"
+        />
+      </label>
+    )
+  }
+  return (
+    <button type="button" onClick={() => { setDraft(String(value)); setEditing(true) }} className="inline-flex items-baseline gap-1 text-[15px] text-white">
+      <span className="text-[13px] text-[#9a9a9a]">{label}</span>
+      {formatDollars(value)}
+    </button>
+  )
+}
+
+function PercentField({ label, value, onCommit }: { label: string; value: number; onCommit: (value: number) => void }) {
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState('')
+  function commit() {
+    const next = Number(draft)
+    if (draft.trim() !== '' && Number.isFinite(next)) onCommit(next)
+    setEditing(false)
+  }
+  if (editing) {
+    return (
+      <label className="inline-flex items-baseline gap-1 text-[15px] text-white">
+        <span className="text-[13px] text-[#9a9a9a]">{label}</span>
+        <input
+          autoFocus
+          inputMode="numeric"
+          aria-label={`${label} usage`}
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          onBlur={commit}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault()
+              commit()
+            }
+            if (event.key === 'Escape') setEditing(false)
+          }}
+          className="w-12 border-0 border-b border-white/30 bg-transparent text-[15px] text-white outline-none"
+        />
+        <span>%</span>
+      </label>
+    )
+  }
+  return (
+    <button type="button" onClick={() => { setDraft(String(value)); setEditing(true) }} className="inline-flex items-baseline gap-1 text-[15px] text-white">
+      <span className="text-[13px] text-[#9a9a9a]">{label}</span>
+      {value}%
+    </button>
   )
 }
 

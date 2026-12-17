@@ -1,4 +1,5 @@
 import { parseHubState, type Activity, type HubState, type Tombstone } from './hub.ts'
+import { parseMoney, parseUsage, type MoneyLedger, type UsageBoard } from './money.ts'
 import { BACKUP_VERSION, emptyNow, readBackup, toBackup, type Goal, type NowBoard, type TodoDay } from './model.ts'
 
 export const STORAGE_KEY = 'path.v1'
@@ -11,8 +12,26 @@ export type SyncMeta = {
 }
 
 export type LoadState =
-  | { kind: 'ready'; goals: Goal[]; now: NowBoard; days: TodoDay[]; meta: SyncMeta; migrated: boolean }
-  | { kind: 'memory'; goals: Goal[]; now: NowBoard; days: TodoDay[]; meta: SyncMeta; message: string }
+  | {
+      kind: 'ready'
+      goals: Goal[]
+      now: NowBoard
+      days: TodoDay[]
+      money: MoneyLedger | null
+      usage: UsageBoard | null
+      meta: SyncMeta
+      migrated: boolean
+    }
+  | {
+      kind: 'memory'
+      goals: Goal[]
+      now: NowBoard
+      days: TodoDay[]
+      money: MoneyLedger | null
+      usage: UsageBoard | null
+      meta: SyncMeta
+      message: string
+    }
   | { kind: 'corrupt'; raw: string; message: string }
 
 const memoryMessage = 'This browser is not storing data. Export a backup before you leave.'
@@ -27,17 +46,31 @@ export function loadState(): LoadState {
   try {
     raw = localStorage.getItem(STORAGE_KEY)
   } catch {
-    return { kind: 'memory', goals: [], now: emptyNow(), days: [], meta: emptyMeta(), message: memoryMessage }
+    return {
+      kind: 'memory',
+      goals: [],
+      now: emptyNow(),
+      days: [],
+      money: null,
+      usage: null,
+      meta: emptyMeta(),
+      message: memoryMessage,
+    }
   }
-  if (raw === null) return { kind: 'ready', goals: [], now: emptyNow(), days: [], meta: emptyMeta(), migrated: false }
+  if (raw === null) {
+    return { kind: 'ready', goals: [], now: emptyNow(), days: [], money: null, usage: null, meta: emptyMeta(), migrated: false }
+  }
   try {
     const document = readBackup(raw)
     const version = storedVersion(raw)
+    const ledgers = readLedgers(raw)
     return {
       kind: 'ready',
       goals: document.goals,
       now: document.now,
       days: document.days,
+      money: ledgers.money,
+      usage: ledgers.usage,
       meta: readMeta(raw),
       migrated: version !== null && version < BACKUP_VERSION,
     }
@@ -63,6 +96,8 @@ export function persistCache(
   now: NowBoard,
   meta: SyncMeta,
   days: readonly TodoDay[] = [],
+  money: MoneyLedger | null = null,
+  usage: UsageBoard | null = null,
 ): { ok: true } | { ok: false; message: string } {
   try {
     const stored = toBackup(goals, new Date(), now, days)
@@ -71,6 +106,8 @@ export function persistCache(
       STORAGE_KEY,
       JSON.stringify({
         ...stored,
+        ...(money ? { money } : {}),
+        ...(usage ? { usage } : {}),
         revision: meta.revision,
         tombstones: meta.tombstones,
         activity: meta.activity,
@@ -80,6 +117,27 @@ export function persistCache(
     return { ok: true }
   } catch {
     return { ok: false, message: saveMessage }
+  }
+}
+
+export function readLedgers(raw: string): { money: MoneyLedger | null; usage: UsageBoard | null } {
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>
+    let money: MoneyLedger | null = null
+    let usage: UsageBoard | null = null
+    try {
+      money = parseMoney(parsed.money)
+    } catch {
+      money = null
+    }
+    try {
+      usage = parseUsage(parsed.usage)
+    } catch {
+      usage = null
+    }
+    return { money, usage }
+  } catch {
+    return { money: null, usage: null }
   }
 }
 
