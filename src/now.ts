@@ -106,6 +106,11 @@ export function listFocusable(goals: readonly Goal[]): { goal: Goal; step: Step 
   return rows
 }
 
+/** Incomplete orphan tasks that are not already on Now. */
+export function pickableOrphans(items: readonly TodoItem[], taken: ReadonlySet<string>): TodoItem[] {
+  return openTodoRoots(items).filter((item) => !taken.has(item.id))
+}
+
 export function placedIds(board: NowBoard): Set<string> {
   const ids = new Set<string>()
   if (board.primary) ids.add(board.primary)

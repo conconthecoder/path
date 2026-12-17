@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { emptyChannels, parseChannels, shownChannels } from './channels.ts'
+import { channelOpensInNewTab, emptyChannels, parseChannels, shownChannels } from './channels.ts'
 import { emptyHub, mergeHub, parseHubState, replaceHub, setChannelCount } from './hub.ts'
 
 const at = (minute: string) => new Date(`2026-12-16T00:${minute}:00.000Z`)
@@ -10,10 +10,12 @@ describe('information channels', () => {
     expect(parsed.channels).toBeNull()
     expect(shownChannels(parsed.channels).channels).toEqual([
       { id: 'syngency', label: 'Syngency', count: 0 },
-      { id: 'messages', label: 'Messages', count: 0 },
-      { id: 'instagram', label: 'Instagram DMs', count: 0 },
+      { id: 'messages', label: 'iMessage', count: 0, href: 'messages://' },
+      { id: 'instagram', label: 'Instagram DMs', count: 0, href: 'https://www.instagram.com/direct/inbox/' },
       { id: 'email', label: 'Emails', count: 0 },
     ])
+    expect(channelOpensInNewTab('messages://')).toBe(false)
+    expect(channelOpensInNewTab('https://www.instagram.com/direct/inbox/')).toBe(true)
     expect(emptyChannels().channels.every((channel) => channel.count === 0)).toBe(true)
   })
 
@@ -26,12 +28,20 @@ describe('information channels', () => {
     expect(kept.channels).toEqual(edited.channels)
 
     const partial = parseChannels({ channels: [{ id: 'messages', label: 'Messages', count: 2 }] })
-    expect(shownChannels(partial).channels.map((channel) => [channel.id, channel.count])).toEqual([
-      ['syngency', 0],
-      ['messages', 2],
-      ['instagram', 0],
-      ['email', 0],
+    expect(shownChannels(partial).channels.map((channel) => [channel.id, channel.label, channel.count])).toEqual([
+      ['syngency', 'Syngency', 0],
+      ['messages', 'iMessage', 2],
+      ['instagram', 'Instagram DMs', 0],
+      ['email', 'Emails', 0],
     ])
+    expect(shownChannels(partial).channels.find((channel) => channel.id === 'messages')?.href).toBe('messages://')
+    const linked = parseChannels({
+      channels: [{ id: 'syngency', label: 'Syngency', count: 1, href: 'https://syngency.example/inbox' }],
+    })
+    expect(shownChannels(linked).channels.find((channel) => channel.id === 'syngency')?.href).toBe(
+      'https://syngency.example/inbox',
+    )
+    expect(parseChannels({ channels: [{ id: 'email', count: 1, href: 'javascript:alert(1)' }] })?.channels[0]?.href).toBeUndefined()
   })
 
   it('rejects a count that is not a whole number and ignores a reset that is already zero', () => {

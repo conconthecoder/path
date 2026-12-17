@@ -13,14 +13,16 @@ import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } 
 import { CSS } from '@dnd-kit/utilities'
 import { useGoals } from '../goals.tsx'
 import { LIMITS, dayItems, todayKey, todoChildren, type TodoItem } from '../model.ts'
-import { TODAY_PREVIEW, openTodoRoots } from '../now.ts'
+import { TODAY_PREVIEW, openTodoRoots, pickableOrphans, placedIds } from '../now.ts'
 import { cn } from '@/lib/utils'
 import { Check, QuietInput, TextButton } from './bits.tsx'
 
-export function TodayList() {
-  const { days, addTodo, updateTodo, toggleTodo, removeTodo, reorderTodos, refreshTodos } = useGoals()
+export function TodayList({ onPick }: { onPick?: (id: string) => void }) {
+  const { days, now, addTodo, updateTodo, toggleTodo, removeTodo, reorderTodos, refreshTodos } = useGoals()
   const items = dayItems(days, todayKey())
-  const roots = openTodoRoots(items)
+  const taken = placedIds(now)
+  const roots = onPick ? pickableOrphans(items, taken) : openTodoRoots(items).filter((item) => !taken.has(item.id))
+  const picking = Boolean(onPick)
   const [showAll, setShowAll] = useState(false)
   const [editing, setEditing] = useState(false)
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set())
@@ -77,32 +79,36 @@ export function TodayList() {
     <section aria-label="Orphan tasks" data-testid="orphan-tasks">
       <div className="flex items-baseline justify-between gap-4">
         <h2 className="text-[13px] text-[#9a9a9a]">Orphan tasks</h2>
-        <div className="flex items-baseline gap-4">
-          <button
-            type="button"
-            data-testid="orphan-refresh"
-            onClick={() => refreshTodos()}
-            className="text-[13px] text-[#9a9a9a] hover:text-white"
-          >
-            Refresh
-          </button>
-          <button
-            type="button"
-            data-testid="orphan-edit"
-            aria-pressed={editing}
-            aria-label={editing ? 'Done editing' : 'Edit orphan tasks'}
-            onClick={() => {
-              setEditing((value) => !value)
-              setRenaming(null)
-            }}
-            className={editing ? 'text-[15px] text-white' : 'text-[13px] text-[#9a9a9a] hover:text-white'}
-          >
-            {editing ? '←' : 'Edit'}
-          </button>
-        </div>
+        {picking ? null : (
+          <div className="flex items-baseline gap-4">
+            <button
+              type="button"
+              data-testid="orphan-refresh"
+              onClick={() => refreshTodos()}
+              className="text-[13px] text-[#9a9a9a] hover:text-white"
+            >
+              Refresh
+            </button>
+            <button
+              type="button"
+              data-testid="orphan-edit"
+              aria-pressed={editing}
+              aria-label={editing ? 'Done editing' : 'Edit orphan tasks'}
+              onClick={() => {
+                setEditing((value) => !value)
+                setRenaming(null)
+              }}
+              className={editing ? 'text-[15px] text-white' : 'text-[13px] text-[#9a9a9a] hover:text-white'}
+            >
+              {editing ? '←' : 'Edit'}
+            </button>
+          </div>
+        )}
       </div>
-      {editing ? <p className="mt-2 text-[13px] text-[#6f6f6f]">Press and slide to reorder.</p> : null}
-      {roots.length === 0 ? <p className="mt-2 text-[15px] text-[#6f6f6f]">Nothing yet</p> : null}
+      {editing && !picking ? <p className="mt-2 text-[13px] text-[#6f6f6f]">Press and slide to reorder.</p> : null}
+      {!picking && roots.length === 0 ? <p className="mt-2 text-[15px] text-[#6f6f6f]">Nothing yet</p> : null}
+      {picking && onPick ? <OrphanPickList items={roots} onPick={onPick} /> : null}
+      {picking ? null : (
       <DndContext sensors={sensors} collisionDetection={orphanCollision} onDragEnd={onDragEnd}>
         <SortableContext items={sortableIds} strategy={verticalListSortingStrategy}>
           <ul className="mt-1">
@@ -144,7 +150,8 @@ export function TodayList() {
           </ul>
         </SortableContext>
       </DndContext>
-      {!editing && roots.length > TODAY_PREVIEW ? (
+      )}
+      {!picking && !editing && roots.length > TODAY_PREVIEW ? (
         <button
           type="button"
           data-testid="today-expand"
@@ -155,6 +162,7 @@ export function TodayList() {
           {showAll ? 'Collapse' : 'Expand'}
         </button>
       ) : null}
+      {picking ? null : (
       <form
         className="mt-3 flex items-center gap-6"
         onSubmit={(event: FormEvent) => {
@@ -173,8 +181,28 @@ export function TodayList() {
           Add
         </TextButton>
       </form>
-      {error ? <p className="mt-2 text-[14px] text-[#9a9a9a]">{error}</p> : null}
+      )}
+      {picking || !error ? null : <p className="mt-2 text-[14px] text-[#9a9a9a]">{error}</p>}
     </section>
+  )
+}
+
+export function OrphanPickList({ items, onPick }: { items: readonly TodoItem[]; onPick: (id: string) => void }) {
+  if (items.length === 0) return null
+  return (
+    <ul className="mt-1" data-testid="orphan-picks">
+      {items.map((item) => (
+        <li key={item.id}>
+          <button
+            type="button"
+            onClick={() => onPick(item.id)}
+            className="flex min-h-11 w-full items-center text-left text-[16px] text-white"
+          >
+            {item.title}
+          </button>
+        </li>
+      ))}
+    </ul>
   )
 }
 

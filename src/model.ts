@@ -213,7 +213,7 @@ export function sameNowSlots(left: NowBoard, right: NowBoard): boolean {
   return left.primary === right.primary && left.secondary.join('\0') === right.secondary.join('\0')
 }
 
-export function pruneNow(board: NowBoard, goals: readonly Goal[]): NowBoard {
+export function pruneNow(board: NowBoard, goals: readonly Goal[], todos: readonly TodoItem[] = []): NowBoard {
   const live = new Set<string>()
   for (const goal of goals) {
     if (goal.archived) continue
@@ -221,6 +221,9 @@ export function pruneNow(board: NowBoard, goals: readonly Goal[]): NowBoard {
       if (step.status === 'done') continue
       live.add(step.id)
     }
+  }
+  for (const item of todos) {
+    if (!item.done) live.add(item.id)
   }
   const primary = board.primary && live.has(board.primary) ? board.primary : null
   const secondary: string[] = []
@@ -699,7 +702,7 @@ export function toBackup(
     version: BACKUP_VERSION,
     exportedAt: at.toISOString(),
     goals,
-    now: pruneNow(board, goals),
+    now: pruneNow(board, goals, days.flatMap((day) => day.items)),
     days: parseDays(days),
   }
 }
@@ -751,7 +754,7 @@ export function parseDocument(data: unknown): PathDocument {
       taken.add(item.id)
     }
   }
-  return { goals, now: pruneNow(parseNow(record.now), goals), days }
+  return { goals, now: pruneNow(parseNow(record.now), goals, days.flatMap((day) => day.items)), days }
 }
 
 function parseGoal(value: unknown, index: number): Goal {

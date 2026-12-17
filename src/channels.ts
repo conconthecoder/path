@@ -6,6 +6,8 @@ export type InfoChannel = {
   id: string
   label: string
   count: number
+  /** Optional open link. Omitted until a channel has somewhere to go. */
+  href?: string
 }
 
 export type ChannelBoard = {
@@ -18,10 +20,15 @@ const EPOCH = '1970-01-01T00:00:00.000Z'
 
 const DEFAULT_CHANNELS: readonly InfoChannel[] = [
   { id: 'syngency', label: 'Syngency', count: 0 },
-  { id: 'messages', label: 'Messages', count: 0 },
-  { id: 'instagram', label: 'Instagram DMs', count: 0 },
+  { id: 'messages', label: 'iMessage', count: 0, href: 'messages://' },
+  { id: 'instagram', label: 'Instagram DMs', count: 0, href: 'https://www.instagram.com/direct/inbox/' },
   { id: 'email', label: 'Emails', count: 0 },
 ]
+
+/** Web links open in a new tab. App links such as messages:// stay in this tab. */
+export function channelOpensInNewTab(href: string): boolean {
+  return href.startsWith('http://') || href.startsWith('https://')
+}
 
 export function emptyChannels(at = EPOCH, by = APP_SOURCE): ChannelBoard {
   return {
@@ -38,7 +45,7 @@ export function shownChannels(board: ChannelBoard | null | undefined): ChannelBo
   return {
     ...base,
     channels: [
-      ...DEFAULT_CHANNELS.map((channel) => ({ ...(base.channels.find((item) => item.id === channel.id) ?? channel) })),
+      ...DEFAULT_CHANNELS.map((channel) => presentChannel(base.channels.find((item) => item.id === channel.id), channel)),
       ...base.channels.filter((channel) => !known.has(channel.id)).map((channel) => ({ ...channel })),
     ],
   }
@@ -66,6 +73,27 @@ export function labelForChannel(id: string): string {
   return DEFAULT_CHANNELS.find((channel) => channel.id === id)?.label ?? id.slice(0, 1).toUpperCase() + id.slice(1)
 }
 
+function presentChannel(stored: InfoChannel | undefined, fallback: InfoChannel): InfoChannel {
+  if (!stored) return { ...fallback }
+  const href = stored.href || fallback.href
+  return {
+    id: fallback.id,
+    label: fallback.label,
+    count: stored.count,
+    ...(href ? { href } : {}),
+  }
+}
+
+export function readHref(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const href = value.trim()
+  if (!href || href.length > 200) return undefined
+  if (href.startsWith('messages://') || href.startsWith('mailto:') || href.startsWith('http://') || href.startsWith('https://')) {
+    return href
+  }
+  return undefined
+}
+
 function parseChannelList(value: unknown): InfoChannel[] {
   if (value === undefined) return emptyChannels().channels
   if (!Array.isArray(value)) throw new Error('Channels could not be read.')
@@ -80,7 +108,8 @@ function parseChannelList(value: unknown): InfoChannel[] {
       typeof record.label === 'string' && record.label.trim()
         ? record.label.trim().slice(0, 40)
         : labelForChannel(id)
-    channels.push({ id, label, count: readCount(record.count, 0) })
+    const href = readHref(record.href)
+    channels.push({ id, label, count: readCount(record.count, 0), ...(href ? { href } : {}) })
   }
   return channels
 }

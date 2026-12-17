@@ -400,6 +400,20 @@ describe('commit', () => {
     expect(mergeHub(newer, older, state).now.primary).toBe('c')
   })
 
+  it('places an open orphan on Now and clears the slot when that orphan is done', () => {
+    let state = upsertTodo(emptyHub(), { date: '2026-12-16', id: 'stamps', title: 'Buy stamps' }, 'app', at('01'))
+    state = setNowBoard(state, { ...state.now, primary: 'stamps' }, 'app', at('02'))
+    expect(state.now.primary).toBe('stamps')
+    const legacy = parseHubState({ version: 3, goals: [], days: state.days, now: state.now })
+    expect(legacy.now.primary).toBe('stamps')
+    state = upsertTodo(state, { id: 'stamps', done: true }, 'app', at('03'))
+    expect(state.now.primary).toBeNull()
+    expect(state.days[0]?.items[0]).toMatchObject({ id: 'stamps', done: true })
+    state = upsertTodo(state, { id: 'stamps', done: false }, 'app', at('04'))
+    expect(state.now.primary).toBeNull()
+    expect(state.days[0]?.items[0]?.done).toBe(false)
+  })
+
   it('keeps an edited to-do in place, and a refresh merge does not adopt an untouched order', () => {
     const date = '2026-12-16'
     let base = upsertTodo(emptyHub(), { date, id: 'a', title: 'A' }, 'app', at('01'))

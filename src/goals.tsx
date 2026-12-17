@@ -418,6 +418,7 @@ export function GoalsProvider({ children }: { children: ReactNode }) {
       now: pruneNow(
         decision.state.now.updatedAt > current.now.updatedAt ? decision.state.now : current.now,
         decision.state.goals,
+        decision.state.days.flatMap((day) => day.items),
       ),
       days: decision.state.days,
       money: decision.state.money ?? current.money,

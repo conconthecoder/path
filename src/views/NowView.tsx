@@ -1,7 +1,7 @@
 import { useEffect, useId, useState, type KeyboardEvent } from 'react'
 import { useGoals } from '../goals.tsx'
 import { dayItems, effectiveStatus, nextStatus, todayKey, type Goal, type Step, type StepStatus, type TodoItem } from '../model.ts'
-import { shownChannels } from '../channels.ts'
+import { channelOpensInNewTab, shownChannels } from '../channels.ts'
 import { availableMoney, formatDollars, shownMoney, shownUsage } from '../money.ts'
 import { SLICE_LIMIT } from '../tree-slice.ts'
 import {
@@ -19,7 +19,7 @@ import { GoalComposer } from '../components/GoalComposer.tsx'
 import { StepSlice } from '../components/StepSlice.tsx'
 import { StepTree } from '../components/StepTree.tsx'
 import { TodayList } from '../components/TodayList.tsx'
-import { StatusMark, TextButton } from '../components/bits.tsx'
+import { Check, StatusMark, TextButton } from '../components/bits.tsx'
 
 export function NowView() {
   const { goals, now, days, setNow, updateStep, toggleTodo } = useGoals()
@@ -31,8 +31,9 @@ export function NowView() {
     document.title = 'Now · Path'
   }, [])
 
-  const primary = locate(goals, now.primary)
-  const secondary = now.secondary.map((id) => locate(goals, id)).filter((item): item is Placed => item !== null)
+  const today = dayItems(days, todayKey())
+  const primary = locate(goals, today, now.primary)
+  const secondary = now.secondary.map((id) => locate(goals, today, id)).filter((item): item is Placed => item !== null)
   const secondaryOpen = now.secondary.length < 3
 
   function place(stepId: string, slot: 'primary' | 'secondary') {
@@ -66,24 +67,29 @@ export function NowView() {
           )}
         </div>
         {primary ? (
-          <PlacedStep
+          <PlacedFocus
             item={primary}
-            editing={editing === primary.step.id}
-            swapping={swapFor === primary.step.id}
+            editing={editing === placedId(primary)}
+            swapping={swapFor === placedId(primary)}
             others={secondary}
-            onEdit={() => toggleEdit(primary.step.id)}
+            onEdit={() => toggleEdit(placedId(primary))}
             onClose={() => {
               setEditing(null)
               setSwapFor(null)
             }}
-            onStatus={(status) => updateStep(primary.goal.id, primary.step.id, { status })}
-            onRemove={() => setNow(removeFromNow(now, primary.step.id))}
-            onSwapToggle={() => setSwapFor((current) => (current === primary.step.id ? null : primary.step.id))}
+            onStatus={(status) => {
+              if (primary.kind === 'step') updateStep(primary.goal.id, primary.step.id, { status })
+            }}
+            onComplete={() => {
+              if (primary.kind === 'todo') toggleTodo(primary.todo.id, true)
+            }}
+            onRemove={() => setNow(removeFromNow(now, placedId(primary)))}
+            onSwapToggle={() => setSwapFor((current) => (current === placedId(primary) ? null : placedId(primary)))}
             onSwap={(otherId) => {
-              setNow(swapNow(now, primary.step.id, otherId))
+              setNow(swapNow(now, placedId(primary), otherId))
               setSwapFor(null)
             }}
-            />
+          />
         ) : null}
         {adding === 'primary' ? <AddPanel onPlace={(id) => place(id, 'primary')} /> : null}
       </section>
@@ -105,23 +111,28 @@ export function NowView() {
         </div>
         <ul className="mt-1">
           {secondary.map((item) => (
-            <li key={item.step.id}>
-              <PlacedStep
+            <li key={placedId(item)}>
+              <PlacedFocus
                 item={item}
-                editing={editing === item.step.id}
-                swapping={swapFor === item.step.id}
-                others={othersFor(primary, secondary, item.step.id)}
-                onEdit={() => toggleEdit(item.step.id)}
+                editing={editing === placedId(item)}
+                swapping={swapFor === placedId(item)}
+                others={othersFor(primary, secondary, placedId(item))}
+                onEdit={() => toggleEdit(placedId(item))}
                 onClose={() => {
                   setEditing(null)
                   setSwapFor(null)
                 }}
-                onPromote={() => setNow(promoteToPrimary(now, item.step.id))}
-                onStatus={(status) => updateStep(item.goal.id, item.step.id, { status })}
-                onRemove={() => setNow(removeFromNow(now, item.step.id))}
-                onSwapToggle={() => setSwapFor((current) => (current === item.step.id ? null : item.step.id))}
+                onPromote={() => setNow(promoteToPrimary(now, placedId(item)))}
+                onStatus={(status) => {
+                  if (item.kind === 'step') updateStep(item.goal.id, item.step.id, { status })
+                }}
+                onComplete={() => {
+                  if (item.kind === 'todo') toggleTodo(item.todo.id, true)
+                }}
+                onRemove={() => setNow(removeFromNow(now, placedId(item)))}
+                onSwapToggle={() => setSwapFor((current) => (current === placedId(item) ? null : placedId(item)))}
                 onSwap={(otherId) => {
-                  setNow(swapNow(now, item.step.id, otherId))
+                  setNow(swapNow(now, placedId(item), otherId))
                   setSwapFor(null)
                 }}
               />
@@ -183,27 +194,36 @@ function undoFinished(row: FinishedItem, onUndoTodo: (id: string) => void, onUnd
   else if (row.goalId) onUndoStep(row.goalId, row.id)
 }
 
-type Placed = { goal: Goal; step: Step }
+type Placed = { kind: 'step'; goal: Goal; step: Step } | { kind: 'todo'; todo: TodoItem }
 
-function locate(goals: readonly Goal[], id: string | null): Placed | null {
+function placedId(item: Placed): string {
+  return item.kind === 'step' ? item.step.id : item.todo.id
+}
+
+function placedTitle(item: Placed): string {
+  return item.kind === 'step' ? item.step.title : item.todo.title
+}
+
+function locate(goals: readonly Goal[], items: readonly TodoItem[], id: string | null): Placed | null {
   if (!id) return null
   for (const goal of goals) {
     const step = goal.steps.find((item) => item.id === id)
-    if (step) return { goal, step }
+    if (step && step.status !== 'done' && !goal.archived) return { kind: 'step', goal, step }
   }
-  return null
+  const todo = items.find((item) => item.id === id && !item.done)
+  return todo ? { kind: 'todo', todo } : null
 }
 
 function othersFor(primary: Placed | null, secondary: Placed[], selfId: string): Placed[] {
   const rows: Placed[] = []
-  if (primary && primary.step.id !== selfId) rows.push(primary)
+  if (primary && placedId(primary) !== selfId) rows.push(primary)
   for (const item of secondary) {
-    if (item.step.id !== selfId) rows.push(item)
+    if (placedId(item) !== selfId) rows.push(item)
   }
   return rows
 }
 
-function PlacedStep({
+function PlacedFocus({
   item,
   editing,
   swapping,
@@ -211,6 +231,7 @@ function PlacedStep({
   onEdit,
   onClose,
   onStatus,
+  onComplete,
   onRemove,
   onPromote,
   onSwapToggle,
@@ -223,14 +244,17 @@ function PlacedStep({
   onEdit: () => void
   onClose: () => void
   onStatus: (status: StepStatus) => void
+  onComplete: () => void
   onRemove: () => void
   onPromote?: () => void
   onSwapToggle: () => void
-  onSwap: (stepId: string) => void
+  onSwap: (id: string) => void
 }) {
   const panelId = useId()
-  const buttonId = `edit-${item.step.id}`
-  const tree = nowHierarchy(item.goal, item.step)
+  const id = placedId(item)
+  const title = placedTitle(item)
+  const buttonId = `edit-${id}`
+  const tree = item.kind === 'step' ? nowHierarchy(item.goal, item.step) : null
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.key !== 'Escape') return
@@ -243,17 +267,25 @@ function PlacedStep({
     <div className="mt-4 border-t border-white/10 pt-4" onKeyDown={editing ? onKeyDown : undefined}>
       <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 items-start">
-          <StatusMark
-            status={effectiveStatus(item.step, item.goal.steps)}
-            label={`Change status for ${item.step.title}`}
-            onCycle={() => onStatus(nextStatus(effectiveStatus(item.step, item.goal.steps)))}
-          />
-          <StepTree node={tree} />
+          {item.kind === 'step' ? (
+            <StatusMark
+              status={effectiveStatus(item.step, item.goal.steps)}
+              label={`Change status for ${title}`}
+              onCycle={() => onStatus(nextStatus(effectiveStatus(item.step, item.goal.steps)))}
+            />
+          ) : (
+            <Check
+              checked={false}
+              label={`Mark done: ${title}`}
+              onToggle={onComplete}
+            />
+          )}
+          {tree ? <StepTree node={tree} /> : <p className="flex min-h-11 items-center text-[16px] text-white">{title}</p>}
         </div>
         <button
           id={buttonId}
           type="button"
-          aria-label={`Edit ${item.step.title}`}
+          aria-label={`Edit ${title}`}
           aria-expanded={editing}
           aria-controls={editing ? panelId : undefined}
           onClick={onEdit}
@@ -263,7 +295,7 @@ function PlacedStep({
         </button>
       </div>
       {editing ? (
-        <div id={panelId} className="mt-2 grid" role="group" aria-label={`Edit ${item.step.title}`}>
+        <div id={panelId} className="mt-2 grid" role="group" aria-label={`Edit ${title}`}>
           <div className="flex flex-wrap gap-x-5">
             {onPromote ? (
               <TextButton type="button" onClick={onPromote}>
@@ -280,10 +312,10 @@ function PlacedStep({
             </TextButton>
           </div>
           {swapping ? (
-            <div className="flex flex-col items-start" role="group" aria-label={`Swap ${item.step.title} with`}>
+            <div className="flex flex-col items-start" role="group" aria-label={`Swap ${title} with`}>
               {others.map((other) => (
-                <TextButton key={other.step.id} type="button" onClick={() => onSwap(other.step.id)}>
-                  {other.step.title}
+                <TextButton key={placedId(other)} type="button" onClick={() => onSwap(placedId(other))}>
+                  {placedTitle(other)}
                 </TextButton>
               ))}
             </div>
@@ -326,7 +358,7 @@ function AddPanel({ onPlace }: { onPlace: (stepId: string) => void }) {
         </button>
       ) : null}
       <div className="orphan-rise mt-8">
-        <TodayList />
+        <TodayList onPick={onPlace} />
       </div>
     </div>
   )
@@ -379,6 +411,7 @@ function LedgerBar() {
               className={channel.count === 0 ? 'text-[13px] text-[#5c5c5c]' : 'text-[13px] text-white'}
             >
               {channel.label} <span className="tabular-nums">{channel.count}</span>
+              {channel.href ? <ChannelSee href={channel.href} label={channel.label} /> : null}
             </li>
           ))}
         </ul>
@@ -402,6 +435,7 @@ function LedgerBar() {
                 value={channel.count}
                 onCommit={(count) => setChannel(channel.id, count)}
               />
+              {channel.href ? <ChannelSee href={channel.href} label={channel.label} /> : null}
               <button
                 type="button"
                 onClick={() => setChannel(channel.id, 0)}
@@ -414,6 +448,20 @@ function LedgerBar() {
         </ul>
       ) : null}
     </div>
+  )
+}
+
+function ChannelSee({ href, label }: { href: string; label: string }) {
+  const external = channelOpensInNewTab(href)
+  return (
+    <a
+      href={href}
+      aria-label={`See ${label}`}
+      className="ml-2 text-[13px] text-[#6f6f6f] hover:text-white"
+      {...(external ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
+    >
+      See
+    </a>
   )
 }
 

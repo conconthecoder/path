@@ -8,6 +8,8 @@ import {
   listFocusable,
   nowHierarchy,
   openTodoRoots,
+  pickableOrphans,
+  placedIds,
   promoteToPrimary,
   removeFromNow,
   swapNow,
@@ -114,6 +116,22 @@ describe('Now slots', () => {
     const pruned = pruneNow(board({ primary: 'done', secondary: ['live', 'archived', 'missing', 'live'] }), goals)
     expect(pruned.primary).toBeNull()
     expect(pruned.secondary).toEqual(['live'])
+  })
+
+  it('keeps an open orphan on a slot, and drops it once it is done or already placed', () => {
+    const items = [todo({ id: 'stamps', title: 'Buy stamps' }), todo({ id: 'maya', title: 'Email Maya', done: true })]
+    const placed = addToNow(board(), 'stamps', 'primary')
+    const kept = pruneNow(placed, [], items)
+    expect(kept.primary).toBe('stamps')
+    expect(promoteToPrimary(addToNow(kept, 'note', 'secondary'), 'note').primary).toBe('note')
+    expect(swapNow(board({ primary: 'stamps', secondary: ['note'] }), 'stamps', 'note')).toMatchObject({
+      primary: 'note',
+      secondary: ['stamps'],
+    })
+    expect(removeFromNow(kept, 'stamps').primary).toBeNull()
+    expect(pruneNow(board({ primary: 'maya' }), [], items).primary).toBeNull()
+    expect(pickableOrphans(items, placedIds(kept)).map((item) => item.id)).toEqual([])
+    expect(pickableOrphans(items, new Set()).map((item) => item.id)).toEqual(['stamps'])
   })
 
   it('offers in-progress and unblocked steps, not blocked, done, or archived ones', () => {

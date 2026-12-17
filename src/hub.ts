@@ -631,7 +631,11 @@ export function importGoals(
     }
     return { ...stamped, updatedAt: at }
   })
-  const nowBoard = pruneNow(board ? { ...board, updatedAt: at, updatedBy: by } : state.now, goals)
+  const nowBoard = pruneNow(
+    board ? { ...board, updatedAt: at, updatedBy: by } : state.now,
+    goals,
+    nextDays.flatMap((day) => day.items),
+  )
   if (sameHubContent({ ...state, goals, tombstones, now: nowBoard, days: nextDays }, state)) return state
   return commitChange(state, {
     at,
@@ -728,9 +732,9 @@ export function setChannelCount(
   const label = oneLine(input.label ?? existing?.label ?? labelForChannel(id), 40)
   if (!label) throw new HubError(400, 'A channel needs a name.')
   let channels: InfoChannel[]
-  if (existing) {
+    if (existing) {
     if (existing.count === count && existing.label === label) return state
-    channels = current.channels.map((channel) => (channel.id === id ? { id, label, count } : channel))
+    channels = current.channels.map((channel) => (channel.id === id ? { ...channel, id, label, count } : channel))
   } else {
     if (current.channels.length >= 8) throw new HubError(400, 'Channels can’t hold more.')
     channels = [...current.channels, { id, label, count }]
@@ -741,7 +745,11 @@ export function setChannelCount(
 export function setNowBoard(state: HubState, board: NowBoard, actor: string, now = new Date()): HubState {
   const by = resolveSource(actor)
   const at = now.toISOString()
-  const next = pruneNow({ ...board, updatedAt: at, updatedBy: by }, state.goals)
+  const next = pruneNow(
+    { ...board, updatedAt: at, updatedBy: by },
+    state.goals,
+    state.days.flatMap((day) => day.items),
+  )
   if (sameNowSlots(state.now, next)) return state
   return {
     ...state,
@@ -858,7 +866,7 @@ export function replaceHub(current: HubState, incoming: HubState, now = new Date
     app: BACKUP_APP,
     version: BACKUP_VERSION,
     revision: current.revision,
-    now: pruneNow(incoming.now ?? emptyNow(), incoming.goals),
+    now: pruneNow(incoming.now ?? emptyNow(), incoming.goals, (incoming.days ?? []).flatMap((day) => day.items)),
     days: incoming.days ?? [],
     money: incoming.money ?? current.money,
     usage: incoming.usage ?? current.usage,
@@ -882,7 +890,7 @@ export function mergeHub(local: HubState, remote: HubState, base: HubState | nul
     revision: remote.revision,
     updatedAt: local.updatedAt > remote.updatedAt ? local.updatedAt : remote.updatedAt,
     goals,
-    now: mergeNow(local.now ?? emptyNow(), remote.now ?? emptyNow(), goals),
+    now: mergeNow(local.now ?? emptyNow(), remote.now ?? emptyNow(), goals, days),
     days,
     money: mergeStamp(local.money ?? null, remote.money ?? null),
     usage: mergeStamp(local.usage ?? null, remote.usage ?? null),
@@ -964,7 +972,7 @@ function commitChange(
     stepId: change.stepId,
     summary: oneLine(change.summary, 180),
   }
-  const pruned = pruneNow(change.now ?? state.now, change.goals)
+  const pruned = pruneNow(change.now ?? state.now, change.goals, (change.days ?? state.days).flatMap((day) => day.items))
   const nowChanged = !sameNowSlots(state.now, pruned)
   return {
     ...state,
@@ -986,7 +994,7 @@ function mergeStamp<T extends { updatedAt: string; updatedBy: string }>(local: T
   return local.updatedBy > remote.updatedBy ? local : remote
 }
 
-function mergeNow(local: NowBoard, remote: NowBoard, goals: readonly Goal[]): NowBoard {
+function mergeNow(local: NowBoard, remote: NowBoard, goals: readonly Goal[], days: readonly TodoDay[]): NowBoard {
   const winner =
     local.updatedAt > remote.updatedAt
       ? local
@@ -995,7 +1003,7 @@ function mergeNow(local: NowBoard, remote: NowBoard, goals: readonly Goal[]): No
         : local.updatedBy > remote.updatedBy
           ? local
           : remote
-  return pruneNow(winner, goals)
+  return pruneNow(winner, goals, days.flatMap((day) => day.items))
 }
 
 function mergeGoals(
