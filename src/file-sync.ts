@@ -12,6 +12,9 @@ export function formatHubFile(state: HubState): string {
     goals: state.goals,
     now: state.now,
     days: state.days,
+    ...(state.money ? { money: state.money } : {}),
+    ...(state.usage ? { usage: state.usage } : {}),
+    ...(state.channels ? { channels: state.channels } : {}),
     tombstones: state.tombstones,
     activity: state.activity,
   }

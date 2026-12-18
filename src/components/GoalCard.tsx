@@ -4,6 +4,7 @@ import { hrefFor } from '../routes.ts'
 import { useGoals } from '../goals.tsx'
 import { Link } from '../router.tsx'
 import { MoreIcon, Progress, SourceTag } from './bits.tsx'
+import { StepSlice } from './StepSlice.tsx'
 import { ConfirmDialog } from './ConfirmDialog.tsx'
 import { Button } from '@/components/ui/button'
 import {
@@ -64,6 +65,11 @@ export function GoalCard({ goal }: { goal: Goal }) {
           </p>
         ) : null}
       </Link>
+      {goal.steps.length > 0 ? (
+        <div className="mt-4 max-w-sm" data-testid="goal-tree">
+          <StepSlice steps={goal.steps} />
+        </div>
+      ) : null}
       <div className="absolute top-0 right-0 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:group-focus-within:opacity-100">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>

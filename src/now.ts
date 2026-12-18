@@ -106,6 +106,11 @@ export function listFocusable(goals: readonly Goal[]): { goal: Goal; step: Step 
   return rows
 }
 
+/** Incomplete orphan tasks that are not already on Now. */
+export function pickableOrphans(items: readonly TodoItem[], taken: ReadonlySet<string>): TodoItem[] {
+  return openTodoRoots(items).filter((item) => !taken.has(item.id))
+}
+
 export function placedIds(board: NowBoard): Set<string> {
   const ids = new Set<string>()
   if (board.primary) ids.add(board.primary)
@@ -185,6 +190,7 @@ export type FinishedItem = {
   title: string
   kind: 'todo' | 'step'
   detail: string | null
+  goalId: string | null
 }
 
 export function finishedOn(iso: string, day: string): boolean {
@@ -198,13 +204,15 @@ export function completedToday(goals: readonly Goal[], items: readonly TodoItem[
   const day = todayKey(now)
   const rows: FinishedItem[] = []
   for (const item of items) {
-    if (item.done && finishedOn(item.updatedAt, day)) rows.push({ id: item.id, title: item.title, kind: 'todo', detail: null })
+    if (item.done && finishedOn(item.updatedAt, day)) {
+      rows.push({ id: item.id, title: item.title, kind: 'todo', detail: null, goalId: null })
+    }
   }
   for (const goal of goals) {
     if (goal.archived) continue
     for (const step of goal.steps) {
       if (step.status === 'done' && finishedOn(step.updatedAt, day)) {
-        rows.push({ id: step.id, title: step.title, kind: 'step', detail: goal.title })
+        rows.push({ id: step.id, title: step.title, kind: 'step', detail: goal.title, goalId: goal.id })
       }
     }
   }

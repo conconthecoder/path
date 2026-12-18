@@ -299,6 +299,21 @@ input:-webkit-autofill {
   .check-pop {
     animation: check-pop 160ms ease-out;
   }
+
+  .orphan-rise {
+    animation: orphan-rise 320ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+@keyframes orphan-rise {
+  from {
+    transform: translateY(28px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
 }
 
 @keyframes check-pop {

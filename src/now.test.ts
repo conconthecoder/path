@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { emptyNow, pruneNow, type Goal, type NowBoard, type Step, type TodoItem } from './model.ts'
+import { emptyNow, orderItems, pruneNow, type Goal, type NowBoard, type Step, type TodoItem } from './model.ts'
 import {
   TODAY_PREVIEW,
   addToNow,
@@ -8,6 +8,8 @@ import {
   listFocusable,
   nowHierarchy,
   openTodoRoots,
+  pickableOrphans,
+  placedIds,
   promoteToPrimary,
   removeFromNow,
   swapNow,
@@ -114,6 +116,22 @@ describe('Now slots', () => {
     const pruned = pruneNow(board({ primary: 'done', secondary: ['live', 'archived', 'missing', 'live'] }), goals)
     expect(pruned.primary).toBeNull()
     expect(pruned.secondary).toEqual(['live'])
+  })
+
+  it('keeps an open orphan on a slot, and drops it once it is done or already placed', () => {
+    const items = [todo({ id: 'stamps', title: 'Buy stamps' }), todo({ id: 'maya', title: 'Email Maya', done: true })]
+    const placed = addToNow(board(), 'stamps', 'primary')
+    const kept = pruneNow(placed, [], items)
+    expect(kept.primary).toBe('stamps')
+    expect(promoteToPrimary(addToNow(kept, 'note', 'secondary'), 'note').primary).toBe('note')
+    expect(swapNow(board({ primary: 'stamps', secondary: ['note'] }), 'stamps', 'note')).toMatchObject({
+      primary: 'note',
+      secondary: ['stamps'],
+    })
+    expect(removeFromNow(kept, 'stamps').primary).toBeNull()
+    expect(pruneNow(board({ primary: 'maya' }), [], items).primary).toBeNull()
+    expect(pickableOrphans(items, placedIds(kept)).map((item) => item.id)).toEqual([])
+    expect(pickableOrphans(items, new Set()).map((item) => item.id)).toEqual(['stamps'])
   })
 
   it('offers in-progress and unblocked steps, not blocked, done, or archived ones', () => {
@@ -243,6 +261,24 @@ describe('Now hierarchy', () => {
     expect(TODAY_PREVIEW).toBe(3)
   })
 
+  it('keeps an edited or refreshed list in place', () => {
+    const items = [
+      todo({ id: 'a', title: 'A' }),
+      todo({ id: 'b', title: 'B' }),
+      todo({ id: 'c', title: 'C' }),
+    ]
+    const renamed = items.map((item) => (item.id === 'b' ? { ...item, title: 'B revised', updatedAt: '2026-12-16T01:00:00.000Z' } : item))
+    expect(orderItems(renamed, ['a', 'b', 'c']).map((item) => item.id)).toEqual(['a', 'b', 'c'])
+    expect(orderItems(renamed, ['a', 'b', 'c'])[1]?.title).toBe('B revised')
+    expect(orderItems([{ ...items[2]!, title: 'C' }, items[0]!, items[1]!], ['a', 'b', 'c']).map((item) => item.id)).toEqual(['a', 'b', 'c'])
+    const undone = orderItems(
+      items.map((item) => (item.id === 'a' ? { ...item, done: false } : item)),
+      ['a', 'b', 'c'],
+    )
+    expect(undone.map((item) => item.id)).toEqual(['a', 'b', 'c'])
+    expect(undone[0]?.done).toBe(false)
+  })
+
   it('lists to-dos and steps finished on this local day', () => {
     const now = new Date(2026, 11, 16, 15, 0, 0)
     const today = now.toISOString()
@@ -262,8 +298,8 @@ describe('Now hierarchy', () => {
       ],
     })
     expect(completedToday([clinic], items, now)).toEqual([
-      { id: 'done', title: 'Done', kind: 'todo', detail: null },
-      { id: 's', title: 'Call', kind: 'step', detail: 'Clinic' },
+      { id: 'done', title: 'Done', kind: 'todo', detail: null, goalId: null },
+      { id: 's', title: 'Call', kind: 'step', detail: 'Clinic', goalId: 'g' },
     ])
   })
 

@@ -213,7 +213,7 @@ export function sameNowSlots(left: NowBoard, right: NowBoard): boolean {
   return left.primary === right.primary && left.secondary.join('\0') === right.secondary.join('\0')
 }
 
-export function pruneNow(board: NowBoard, goals: readonly Goal[]): NowBoard {
+export function pruneNow(board: NowBoard, goals: readonly Goal[], todos: readonly TodoItem[] = []): NowBoard {
   const live = new Set<string>()
   for (const goal of goals) {
     if (goal.archived) continue
@@ -221,6 +221,9 @@ export function pruneNow(board: NowBoard, goals: readonly Goal[]): NowBoard {
       if (step.status === 'done') continue
       live.add(step.id)
     }
+  }
+  for (const item of todos) {
+    if (!item.done) live.add(item.id)
   }
   const primary = board.primary && live.has(board.primary) ? board.primary : null
   const secondary: string[] = []
@@ -626,6 +629,27 @@ export function displayPositions(steps: readonly Step[]): Map<string, { x: numbe
   return positions
 }
 
+/**
+ * Put `orderedIds` into the slots those ids already occupy.
+ * Everything else stays where it is, so an edit or a refresh does not jump the list.
+ */
+export function orderItems<T extends { id: string }>(items: readonly T[], orderedIds: readonly string[]): T[] {
+  const wanted = new Set(orderedIds)
+  const queue: T[] = []
+  for (const id of orderedIds) {
+    const item = items.find((entry) => entry.id === id)
+    if (item && !queue.includes(item)) queue.push(item)
+  }
+  if (queue.length === 0) return items.slice()
+  let index = 0
+  return items.map((item) => {
+    if (!wanted.has(item.id)) return item
+    const next = queue[index]
+    index += 1
+    return next ?? item
+  })
+}
+
 export function moveItem<T>(items: readonly T[], from: number, to: number): readonly T[] {
   if (from === to || from < 0 || to < 0 || from >= items.length || to >= items.length) return items
   const next = items.slice()
@@ -678,7 +702,7 @@ export function toBackup(
     version: BACKUP_VERSION,
     exportedAt: at.toISOString(),
     goals,
-    now: pruneNow(board, goals),
+    now: pruneNow(board, goals, days.flatMap((day) => day.items)),
     days: parseDays(days),
   }
 }
@@ -730,7 +754,7 @@ export function parseDocument(data: unknown): PathDocument {
       taken.add(item.id)
     }
   }
-  return { goals, now: pruneNow(parseNow(record.now), goals), days }
+  return { goals, now: pruneNow(parseNow(record.now), goals, days.flatMap((day) => day.items)), days }
 }
 
 function parseGoal(value: unknown, index: number): Goal {
